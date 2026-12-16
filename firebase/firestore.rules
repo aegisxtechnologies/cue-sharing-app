@@ -1,0 +1,163 @@
+rules_version = '2';
+
+// CueUp Phase 1 security rules.
+//
+// Product rules enforced here:
+//  - Only a signed-in player can read or write.
+//  - The rating is written by Cloud Functions only. A client can never set it.
+//  - A phone number lives in users/{uid}/private/contact and only its owner
+//    can read it. It is never on the public profile.
+//  - A match is created by one player and counts only after the other player
+//    confirms it (the confirm step and the rating change run in a function).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMe(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function unchanged(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    // Players -------------------------------------------------------------
+    match /users/{uid} {
+      allow read: if signedIn();
+
+      // New profile: the player picks name, handle, city. Rating starts at
+      // 1200 and the client cannot choose another number.
+      allow create: if isMe(uid)
+        && request.resource.data.rating == 1200
+        && request.resource.data.keys().hasOnly(
+          ['name', 'handle', 'city', 'photoUrl', 'rating', 'wins', 'losses',
+           'createdAt']);
+
+      // Profile edits may not touch the rating or the record.
+      allow update: if isMe(uid)
+        && unchanged('rating')
+        && unchanged('wins')
+        && unchanged('losses');
+
+      allow delete: if false; // account deletion runs in a function
+
+      match /private/{doc} {
+        allow read, write: if isMe(uid);
+      }
+
+      match /notifications/{id} {
+        allow read: if isMe(uid);
+        allow update: if isMe(uid)
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['read']);
+        allow create, delete: if false; // written by functions
+      }
+
+      match /blocked/{otherUid} {
+        allow read, write: if isMe(uid);
+      }
+    }
+
+    match /friendships/{id} {
+      allow read: if signedIn()
+        && (resource.data.userA == request.auth.uid
+            || resource.data.userB == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.userA == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if signedIn()
+        && resource.data.userB == request.auth.uid
+        && request.resource.data.status == 'accepted';
+      allow delete: if signedIn()
+        && (resource.data.userA == request.auth.uid
+            || resource.data.userB == request.auth.uid);
+    }
+
+    // Challenges and matches ---------------------------------------------
+    match /challenges/{id} {
+      allow read: if signedIn()
+        && (resource.data.fromId == request.auth.uid
+            || resource.data.toId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.fromId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      // Accept, decline or cancel. Only the two players can change it.
+      allow update: if signedIn()
+        && (resource.data.fromId == request.auth.uid
+            || resource.data.toId == request.auth.uid)
+        && unchanged('fromId')
+        && unchanged('toId');
+      allow delete: if false;
+    }
+
+    match /matches/{id} {
+      allow read: if signedIn()
+        && (resource.data.playerA == request.auth.uid
+            || resource.data.playerB == request.auth.uid);
+      // The player who plays first enters the result. It stays
+      // 'awaitingConfirm' until the other player confirms.
+      allow create: if signedIn()
+        && request.resource.data.enteredBy == request.auth.uid
+        && request.auth.uid in [request.resource.data.playerA,
+                                request.resource.data.playerB]
+        && request.resource.data.status == 'awaitingConfirm';
+      // Confirm and dispute go through callable functions, so the client
+      // cannot flip a match to 'confirmed'.
+      allow update, delete: if false;
+    }
+
+    // Feed ----------------------------------------------------------------
+    match /posts/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.authorId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.authorId == request.auth.uid
+        && unchanged('authorId');
+      allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.byId == request.auth.uid;
+        allow update: if false;
+        allow delete: if signedIn() && resource.data.byId == request.auth.uid;
+      }
+
+      match /shabash/{uid} {
+        allow read: if signedIn();
+        allow write: if isMe(uid);
+      }
+    }
+
+    // Reports are write-only for players. Staff read them in the console.
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.reason in
+          ['spam', 'abuse', 'fakeScore', 'betting', 'other'];
+      allow read, update, delete: if false;
+    }
+
+    // Clubs and pros --------------------------------------------------------
+    match /clubs/{id} {
+      allow read: if signedIn();
+      allow write: if false; // curated by staff for now
+    }
+
+    match /clubSuggestions/{id} {
+      allow create: if signedIn()
+        && request.resource.data.suggestedBy == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+
+    // From news reports. Not an official PBSA ranking.
+    match /proPlayers/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+  }
+}
