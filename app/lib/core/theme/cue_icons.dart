@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// Icons used across the app, named after the prototype's icon set.
 abstract final class CueIcons {
-  static const IconData back = Icons.arrow_back;
+  static const IconData back = Icons.chevron_left;
   static const IconData chevron = Icons.chevron_right;
   static const IconData close = Icons.close;
   static const IconData plus = Icons.add;

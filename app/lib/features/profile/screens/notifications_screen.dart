@@ -60,7 +60,7 @@ class _NotificationRow extends ConsumerWidget {
     NotificationKind.challenge => CueIcons.bolt,
     NotificationKind.result => CueIcons.check,
     NotificationKind.friendRequest => CueIcons.users,
-    NotificationKind.shabash => CueIcons.flame,
+    NotificationKind.shabash => CueIcons.star,
     NotificationKind.club => CueIcons.club,
   };
 
@@ -128,7 +128,8 @@ class _NotificationRow extends ConsumerWidget {
                             text: notification.actor,
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          TextSpan(text: ' ${notification.text}'),
+                          // The text already starts with a space.
+                          TextSpan(text: notification.text),
                         ],
                       ),
                       style: AppText.body,

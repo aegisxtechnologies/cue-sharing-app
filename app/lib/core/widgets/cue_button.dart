@@ -105,7 +105,7 @@ class CueButton extends StatelessWidget {
             child: SizedBox(
               height: height,
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: small ? 14 : 24),
+                padding: EdgeInsets.symmetric(horizontal: small ? 14 : 16),
                 child: row,
               ),
             ),

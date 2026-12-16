@@ -60,6 +60,7 @@ class TitleBlock extends StatelessWidget {
     this.lines = const [],
     this.titleStyle,
     this.lineColor,
+    this.firstLineColor,
     super.key,
   });
 
@@ -68,6 +69,10 @@ class TitleBlock extends StatelessWidget {
   final TextStyle? titleStyle;
   final Color? lineColor;
 
+  /// Colour of the first line only, for rows whose first line is the main
+  /// fact (a pro's title) and the rest is detail (their city).
+  final Color? firstLineColor;
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -75,8 +80,13 @@ class TitleBlock extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(title, style: titleStyle ?? AppText.largeStrong),
-        for (final line in lines)
-          Text(line, style: AppText.caption.copyWith(color: lineColor)),
+        for (var i = 0; i < lines.length; i++)
+          Text(
+            lines[i],
+            style: AppText.caption.copyWith(
+              color: i == 0 ? (firstLineColor ?? lineColor) : lineColor,
+            ),
+          ),
       ],
     );
   }

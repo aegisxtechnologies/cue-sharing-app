@@ -41,11 +41,13 @@ class SettingsScreen extends StatelessWidget {
             CueListRow(
               leadingIcon: CueIcons.signOut,
               title: 'Sign out',
+              showChevron: false,
               onTap: () => showSignOutSheet(context),
             ),
             CueListRow(
               leadingIcon: CueIcons.trash,
               title: 'Delete account',
+              showChevron: false,
               subtitle: 'Removes your profile and matches',
               onTap: () => showDeleteSheet(context),
             ),

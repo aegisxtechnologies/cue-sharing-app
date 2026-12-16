@@ -35,17 +35,23 @@ class CueChip extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          // No `alignment` here: a Container with one grows to the full
+          // width it is offered, so chips in a Wrap would stretch.
           child: Container(
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: AppFontSizes.body,
-                color: selected ? AppColors.greenInk : Colors.white,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: AppFontSizes.body,
+                    color: selected ? AppColors.greenInk : Colors.white,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ],
             ),
           ),
         ),

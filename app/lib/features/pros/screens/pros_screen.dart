@@ -76,6 +76,7 @@ class _ProCard extends StatelessWidget {
             child: TitleBlock(
               pro.name,
               lines: [pro.tag, if (pro.city.isNotEmpty) pro.city],
+              firstLineColor: AppColors.body,
             ),
           ),
           const SizedBox(width: 12),
