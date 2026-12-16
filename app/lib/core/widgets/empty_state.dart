@@ -40,7 +40,7 @@ class EmptyState extends StatelessWidget {
               child: Text(
                 message,
                 textAlign: TextAlign.center,
-                style: AppText.large.copyWith(color: AppText.bodyMuted.color),
+                style: AppText.bodyMuted,
               ),
             ),
           ],
