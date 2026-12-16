@@ -1,0 +1,77 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+
+import '../repositories/auth_repository.dart';
+import 'firebase_services.dart';
+
+/// Phone number sign-in (+92) with Firebase Authentication.
+class FirebaseAuthRepository implements AuthRepository {
+  FirebaseAuthRepository(this._fb);
+
+  final FirebaseServices _fb;
+
+  String? _verificationId;
+  int? _resendToken;
+
+  @override
+  bool get isSignedIn => _fb.auth.currentUser != null;
+
+  @override
+  Future<void> sendOtp(String phoneDigits) async {
+    final sent = Completer<void>();
+    await _fb.auth.verifyPhoneNumber(
+      phoneNumber: '+92$phoneDigits',
+      timeout: const Duration(seconds: 60),
+      forceResendingToken: _resendToken,
+      // Instant verification on some phones. The code screen still runs, so
+      // there is nothing to do here.
+      verificationCompleted: (_) {},
+      verificationFailed: (error) {
+        if (!sent.isCompleted) sent.completeError(error);
+      },
+      codeSent: (verificationId, resendToken) {
+        _verificationId = verificationId;
+        _resendToken = resendToken;
+        if (!sent.isCompleted) sent.complete();
+      },
+      codeAutoRetrievalTimeout: (verificationId) {
+        _verificationId ??= verificationId;
+      },
+    );
+    await sent.future;
+  }
+
+  @override
+  Future<bool> verifyOtp(String code) async {
+    final id = _verificationId;
+    if (id == null) return false;
+    try {
+      await _fb.auth.signInWithCredential(
+        PhoneAuthProvider.credential(verificationId: id, smsCode: code),
+      );
+      return true;
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'invalid-verification-code' ||
+          e.code == 'invalid-verification-id' ||
+          e.code == 'session-expired') {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> signOut() async {
+    _verificationId = null;
+    _resendToken = null;
+    await _fb.auth.signOut();
+  }
+
+  @override
+  Future<void> deleteAccount() async {
+    // A Cloud Function removes the profile, posts, matches and the sign-in.
+    await _fb.callFunction('deleteAccount', const {});
+    await _fb.auth.signOut();
+  }
+}

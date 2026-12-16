@@ -1,0 +1,151 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../models/app_notification.dart';
+import '../models/person.dart';
+import '../repositories/profile_repository.dart';
+import 'firebase_services.dart';
+
+/// The signed-in player's profile, notifications and settings.
+///
+/// The rating is never written here. A new profile starts at 1200 (the rules
+/// insist on it) and after that only Cloud Functions change it.
+class FirebaseProfileRepository implements ProfileRepository {
+  FirebaseProfileRepository(this._fb);
+
+  final FirebaseServices _fb;
+
+  CollectionReference<Json> get _notifications =>
+      _fb.meDoc.collection('notifications');
+
+  @override
+  Future<Person> me() async {
+    final doc = await _fb.meDoc.get();
+    return personFromDoc(_fb, doc);
+  }
+
+  @override
+  Future<Person> updateMe({String? name, String? handle, String? city}) async {
+    final doc = await _fb.meDoc.get();
+    if (!doc.exists) {
+      // First time: profile setup.
+      final cleanName = (name ?? '').trim();
+      final cleanHandle = (handle ?? '').trim().toLowerCase();
+      await _fb.meDoc.set({
+        'name': cleanName,
+        'nameLower': cleanName.toLowerCase(),
+        'handle': cleanHandle,
+        'city': city ?? '',
+        'rating': 1200,
+        'wins': 0,
+        'losses': 0,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } else {
+      final changes = <String, Object?>{
+        if (name != null) 'name': name.trim(),
+        if (name != null) 'nameLower': name.trim().toLowerCase(),
+        if (handle != null) 'handle': handle.trim().toLowerCase(),
+        'city': ?city,
+      };
+      if (changes.isNotEmpty) await _fb.meDoc.update(changes);
+    }
+    return me();
+  }
+
+  @override
+  Future<List<AppNotification>> notifications() async {
+    final snap = await _notifications.get();
+    final docs = snap.docs.toList()
+      ..sort((a, b) {
+        final x = asDate(a.data()['createdAt']);
+        final y = asDate(b.data()['createdAt']);
+        if (x == null || y == null) return 0;
+        return y.compareTo(x);
+      });
+    return [
+      for (final doc in docs)
+        AppNotification(
+          id: doc.id,
+          kind: _enumByName(
+            NotificationKind.values,
+            doc.data()['kind'],
+            NotificationKind.club,
+          ),
+          actor: (doc.data()['actorName'] as String?) ?? '',
+          text: (doc.data()['text'] as String?) ?? '',
+          when: ageText(asDate(doc.data()['createdAt'])),
+          target: _enumByName(
+            NotificationTarget.values,
+            doc.data()['target'],
+            NotificationTarget.feed,
+          ),
+          targetId: doc.data()['targetId'] as String?,
+          unread: doc.data()['read'] != true,
+        ),
+    ];
+  }
+
+  @override
+  Future<void> markNotificationRead(String id) =>
+      _notifications.doc(id).update({'read': true});
+
+  @override
+  Future<void> markAllNotificationsRead() async {
+    final unread = await _notifications.where('read', isEqualTo: false).get();
+    final batch = _fb.db.batch();
+    for (final doc in unread.docs) {
+      batch.update(doc.reference, {'read': true});
+    }
+    await batch.commit();
+  }
+
+  Future<Json> _settings() async =>
+      (await _fb.settingsDoc.get()).data() ?? <String, dynamic>{};
+
+  @override
+  Future<NotificationPrefs> notificationPrefs() async {
+    final prefs = (await _settings())['notifications'] as Map? ?? const {};
+    const defaults = NotificationPrefs();
+    return NotificationPrefs(
+      challenges: prefs['challenges'] as bool? ?? defaults.challenges,
+      results: prefs['results'] as bool? ?? defaults.results,
+      friends: prefs['friends'] as bool? ?? defaults.friends,
+      shabash: prefs['shabash'] as bool? ?? defaults.shabash,
+    );
+  }
+
+  @override
+  Future<void> setNotificationPrefs(NotificationPrefs prefs) {
+    return _fb.settingsDoc.set({
+      'notifications': {
+        'challenges': prefs.challenges,
+        'results': prefs.results,
+        'friends': prefs.friends,
+        'shabash': prefs.shabash,
+      },
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<ChallengeAudience> challengeAudience() async {
+    return _enumByName(
+      ChallengeAudience.values,
+      (await _settings())['challengeAudience'],
+      ChallengeAudience.friends,
+    );
+  }
+
+  @override
+  Future<void> setChallengeAudience(ChallengeAudience audience) {
+    return _fb.settingsDoc.set({
+      'challengeAudience': audience.name,
+    }, SetOptions(merge: true));
+  }
+}
+
+T _enumByName<T extends Enum>(List<T> values, Object? name, T fallback) {
+  for (final v in values) {
+    if (v.name == name) return v;
+  }
+  return fallback;
+}

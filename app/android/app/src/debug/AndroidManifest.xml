@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- The INTERNET permission is required for development. Specifically,
-         the Flutter tool needs it to communicate with the running application
-         to allow setting breakpoints, to provide hot reload, etc.
-    -->
+    <!-- The Flutter tool needs this to talk to the running app. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds only: lets the app reach the local Firebase emulators
+         over plain HTTP (see firebase_bootstrap.dart). -->
+    <application android:usesCleartextTraffic="true" />
 </manifest>

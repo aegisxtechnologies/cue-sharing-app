@@ -23,6 +23,10 @@ class MockAuthRepository implements AuthRepository {
   // ignore: unused_field
   final MockDatabase _db;
 
+  // The sample data always starts at the welcome screen.
+  @override
+  bool get isSignedIn => false;
+
   @override
   Future<void> sendOtp(String phoneDigits) async {}
 

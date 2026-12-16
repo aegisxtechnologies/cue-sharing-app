@@ -1,6 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/utils/state_holder.dart';
+import 'firebase/firebase_auth_repository.dart';
+import 'firebase/firebase_bootstrap.dart';
+import 'firebase/firebase_clubs_repository.dart';
+import 'firebase/firebase_feed_repository.dart';
+import 'firebase/firebase_friends_repository.dart';
+import 'firebase/firebase_play_repository.dart';
+import 'firebase/firebase_profile_repository.dart';
+import 'firebase/firebase_pros_repository.dart';
+import 'firebase/firebase_services.dart';
 import 'mock/mock_database.dart';
 import 'mock/mock_repositories.dart';
 import 'models/app_notification.dart';
@@ -26,32 +35,52 @@ import 'repositories/pros_repository.dart';
 
 final mockDatabaseProvider = Provider<MockDatabase>((ref) => MockDatabase());
 
+/// Only read when [kUseFirebase] is true, so the sample-data app and the
+/// tests never touch the Firebase plugins.
+final firebaseServicesProvider = Provider<FirebaseServices>(
+  (ref) => FirebaseServices(),
+);
+
 final authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => MockAuthRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebaseAuthRepository(ref.watch(firebaseServicesProvider))
+      : MockAuthRepository(ref.watch(mockDatabaseProvider)),
 );
 
 final profileRepositoryProvider = Provider<ProfileRepository>(
-  (ref) => MockProfileRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebaseProfileRepository(ref.watch(firebaseServicesProvider))
+      : MockProfileRepository(ref.watch(mockDatabaseProvider)),
 );
 
 final friendsRepositoryProvider = Provider<FriendsRepository>(
-  (ref) => MockFriendsRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebaseFriendsRepository(ref.watch(firebaseServicesProvider))
+      : MockFriendsRepository(ref.watch(mockDatabaseProvider)),
 );
 
 final playRepositoryProvider = Provider<PlayRepository>(
-  (ref) => MockPlayRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebasePlayRepository(ref.watch(firebaseServicesProvider))
+      : MockPlayRepository(ref.watch(mockDatabaseProvider)),
 );
 
 final feedRepositoryProvider = Provider<FeedRepository>(
-  (ref) => MockFeedRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebaseFeedRepository(ref.watch(firebaseServicesProvider))
+      : MockFeedRepository(ref.watch(mockDatabaseProvider)),
 );
 
 final clubsRepositoryProvider = Provider<ClubsRepository>(
-  (ref) => MockClubsRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebaseClubsRepository(ref.watch(firebaseServicesProvider))
+      : MockClubsRepository(ref.watch(mockDatabaseProvider)),
 );
 
 final prosRepositoryProvider = Provider<ProsRepository>(
-  (ref) => MockProsRepository(ref.watch(mockDatabaseProvider)),
+  (ref) => kUseFirebase
+      ? FirebaseProsRepository(ref.watch(firebaseServicesProvider))
+      : MockProsRepository(ref.watch(mockDatabaseProvider)),
 );
 
 // -----------------------------------------------------------------------------

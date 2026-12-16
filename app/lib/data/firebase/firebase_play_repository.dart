@@ -1,0 +1,199 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../models/challenge.dart';
+import '../models/match_record.dart';
+import '../repositories/play_repository.dart';
+import 'firebase_services.dart';
+
+/// Challenges and results.
+///
+/// The player who enters a score creates the match as `awaitingConfirm`.
+/// Only the Cloud Functions `confirmMatch` and `disputeMatch` can settle it,
+/// and only `confirmMatch` moves a rating. This class never computes one.
+class FirebasePlayRepository implements PlayRepository {
+  FirebasePlayRepository(this._fb);
+
+  final FirebaseServices _fb;
+
+  CollectionReference<Json> get _challenges => _fb.db.collection('challenges');
+
+  CollectionReference<Json> get _matches => _fb.db.collection('matches');
+
+  static const _open = ['pending', 'accepted'];
+
+  Challenge _challenge(QueryDocumentSnapshot<Json> doc) {
+    final d = doc.data();
+    final outgoing = d['fromId'] == _fb.uid;
+    final other = (outgoing ? d['toId'] : d['fromId']) as String;
+    return Challenge(
+      id: doc.id,
+      opponentId: _fb.toAppId(other),
+      direction: outgoing
+          ? ChallengeDirection.outgoing
+          : ChallengeDirection.incoming,
+      status: d['status'] == 'accepted'
+          ? ChallengeStatus.accepted
+          : ChallengeStatus.pending,
+      format: (d['format'] as String?) ?? '15 reds',
+      frames: (d['frames'] as num?)?.toInt() ?? 3,
+      clubId: (d['clubId'] as String?) ?? '',
+      when: (d['when'] as String?) ?? '',
+      message: (d['message'] as String?) ?? '',
+    );
+  }
+
+  @override
+  Future<List<Challenge>> challenges() async {
+    final me = _fb.uid;
+    final sent = await _challenges
+        .where('fromId', isEqualTo: me)
+        .where('status', whereIn: _open)
+        .get();
+    final received = await _challenges
+        .where('toId', isEqualTo: me)
+        .where('status', whereIn: _open)
+        .get();
+    final docs = [...received.docs, ...sent.docs]
+      ..sort((a, b) {
+        final x = asDate(a.data()['createdAt']);
+        final y = asDate(b.data()['createdAt']);
+        if (x == null || y == null) return 0;
+        return y.compareTo(x);
+      });
+    return docs.map(_challenge).toList();
+  }
+
+  MatchRecord _match(QueryDocumentSnapshot<Json> doc) {
+    final d = doc.data();
+    final iAmA = d['playerA'] == _fb.uid;
+    final other = (iAmA ? d['playerB'] : d['playerA']) as String;
+    final framesA = (d['framesA'] as num?)?.toInt() ?? 0;
+    final framesB = (d['framesB'] as num?)?.toInt() ?? 0;
+    final status = switch (d['status']) {
+      'confirmed' => MatchStatus.confirmed,
+      'disputed' => MatchStatus.disputed,
+      _ =>
+        d['enteredBy'] == _fb.uid
+            ? MatchStatus.awaiting
+            : MatchStatus.toConfirm,
+    };
+    return MatchRecord(
+      id: doc.id,
+      opponentId: _fb.toAppId(other),
+      mine: iAmA ? framesA : framesB,
+      theirs: iAmA ? framesB : framesA,
+      format: (d['format'] as String?) ?? '15 reds',
+      frames: (d['frames'] as num?)?.toInt() ?? 3,
+      clubId: (d['clubId'] as String?) ?? '',
+      when: ageText(asDate(d['playedAt'])),
+      status: status,
+      highBreak: (d['highBreak'] as num?)?.toInt() ?? 0,
+      delta: (d[iAmA ? 'ratingDeltaA' : 'ratingDeltaB'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  Future<List<MatchRecord>> matches() async {
+    final me = _fb.uid;
+    final asA = await _matches.where('playerA', isEqualTo: me).get();
+    final asB = await _matches.where('playerB', isEqualTo: me).get();
+    final docs = [...asA.docs, ...asB.docs]
+      ..sort((a, b) {
+        final x = asDate(a.data()['playedAt']);
+        final y = asDate(b.data()['playedAt']);
+        if (x == null || y == null) return 0;
+        return y.compareTo(x);
+      });
+    return docs.map(_match).toList();
+  }
+
+  Future<MatchRecord> _matchById(String id) async {
+    final all = await matches();
+    return all.firstWhere(
+      (m) => m.id == id,
+      orElse: () => throw StateError('No match $id.'),
+    );
+  }
+
+  @override
+  Future<Challenge> createChallenge(ChallengeDraft draft) async {
+    final opponent = draft.opponentId;
+    if (opponent == null) throw ArgumentError('Pick an opponent first.');
+    final ref = await _challenges.add({
+      'fromId': _fb.uid,
+      'toId': _fb.toUid(opponent),
+      'format': draft.format,
+      'frames': draft.frames,
+      'clubId': draft.clubId,
+      'when': draft.when,
+      'message': draft.message,
+      'status': 'pending',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    final all = await challenges();
+    return all.firstWhere((c) => c.id == ref.id);
+  }
+
+  Future<void> _setStatus(String id, String status) =>
+      _challenges.doc(id).update({'status': status});
+
+  @override
+  Future<void> acceptChallenge(String challengeId) =>
+      _setStatus(challengeId, 'accepted');
+
+  @override
+  Future<void> declineChallenge(String challengeId) =>
+      _setStatus(challengeId, 'declined');
+
+  @override
+  Future<void> cancelChallenge(String challengeId) =>
+      _setStatus(challengeId, 'cancelled');
+
+  @override
+  Future<MatchRecord> submitResult({
+    required String challengeId,
+    required int mine,
+    required int theirs,
+    required int highBreak,
+  }) async {
+    if (mine == theirs) {
+      throw ArgumentError('A match cannot end in a draw.');
+    }
+    final challenge = await _challenges.doc(challengeId).get();
+    final c = challenge.data();
+    if (c == null) throw StateError('No such challenge.');
+    final opponent =
+        (c['fromId'] == _fb.uid ? c['toId'] : c['fromId']) as String;
+
+    final ref = await _matches.add({
+      'playerA': _fb.uid,
+      'playerB': opponent,
+      'framesA': mine,
+      'framesB': theirs,
+      'highBreak': highBreak,
+      'format': c['format'],
+      'frames': c['frames'],
+      'clubId': c['clubId'],
+      'enteredBy': _fb.uid,
+      'status': 'awaitingConfirm',
+      'playedAt': FieldValue.serverTimestamp(),
+    });
+    await _setStatus(challengeId, 'played');
+    return _matchById(ref.id);
+  }
+
+  @override
+  Future<MatchRecord> confirmResult(String matchId) async {
+    await _fb.callFunction('confirmMatch', {'matchId': matchId});
+    return _matchById(matchId);
+  }
+
+  @override
+  Future<void> disputeResult(String matchId) =>
+      _fb.callFunction('disputeMatch', {'matchId': matchId});
+
+  @override
+  Future<MatchRecord> simulateOpponentConfirm(String matchId) {
+    throw UnsupportedError('Only the real opponent can confirm a result.');
+  }
+}

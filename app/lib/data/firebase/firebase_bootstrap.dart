@@ -1,0 +1,39 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+/// Run with `--dart-define=USE_FIREBASE=true` to use Firebase instead of the
+/// in-memory sample data.
+const bool kUseFirebase = bool.fromEnvironment('USE_FIREBASE');
+
+/// Run with `--dart-define=FIREBASE_EMULATOR_HOST=10.0.2.2` to talk to the
+/// local Firebase emulators (10.0.2.2 is the host machine from an Android
+/// emulator). Leave it out to use a real project.
+const String kEmulatorHost = String.fromEnvironment('FIREBASE_EMULATOR_HOST');
+
+/// Starts Firebase. A no-op when the app runs on sample data.
+///
+/// Emulator mode needs no project and no secrets: it uses a made-up `demo-`
+/// project, which the emulators accept. Real mode reads the config the
+/// FlutterFire CLI creates (`google-services.json`), which is not in git.
+Future<void> initFirebase() async {
+  if (!kUseFirebase) return;
+
+  if (kEmulatorHost.isEmpty) {
+    await Firebase.initializeApp();
+    return;
+  }
+
+  await Firebase.initializeApp(
+    options: const FirebaseOptions(
+      apiKey: 'demo-key',
+      appId: '1:1:android:cueupdemo',
+      messagingSenderId: '1',
+      projectId: 'demo-cueup',
+    ),
+  );
+  await FirebaseAuth.instance.useAuthEmulator(kEmulatorHost, 9099);
+  FirebaseFirestore.instance.useFirestoreEmulator(kEmulatorHost, 8080);
+  FirebaseFunctions.instance.useFunctionsEmulator(kEmulatorHost, 5001);
+}

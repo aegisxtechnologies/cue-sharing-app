@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,16 +8,18 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text.dart';
 import '../../../core/widgets/brand_marks.dart';
+import '../../../data/providers.dart';
 
-/// 01 Splash. Moves on to the welcome screen by itself, or when tapped.
-class SplashScreen extends StatefulWidget {
+/// 01 Splash. Moves on to the welcome screen by itself, or when tapped. A
+/// player who is already signed in goes straight to the feed.
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
+class _SplashScreenState extends ConsumerState<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _bar = AnimationController(
     vsync: this,
@@ -43,7 +46,8 @@ class _SplashScreenState extends State<SplashScreen>
 
   void _next() {
     if (!mounted) return;
-    context.go(Routes.welcome);
+    final signedIn = ref.read(authRepositoryProvider).isSignedIn;
+    context.go(signedIn ? Routes.feed : Routes.welcome);
   }
 
   @override

@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
+import 'data/firebase/firebase_bootstrap.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Phase 1 runs on the in-memory sample data. Firebase is wired in at the
-  // end, behind the same repository interfaces.
+  // Sample data by default. `--dart-define=USE_FIREBASE=true` switches every
+  // repository to Firebase (see firebase_bootstrap.dart).
+  await initFirebase();
   runApp(const ProviderScope(child: CueUpApp()));
 }
