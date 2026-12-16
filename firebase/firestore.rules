@@ -24,6 +24,22 @@ service cloud.firestore {
       return request.resource.data[field] == resource.data[field];
     }
 
+    // One friendship document per pair, named after the two uids in order.
+    function pairId(a, b) {
+      return a < b ? a + '_' + b : b + '_' + a;
+    }
+
+    function isFriendWith(other) {
+      let path = /databases/$(database)/documents/friendships/$(pairId(request.auth.uid, other));
+      return exists(path) && get(path).data.status == 'accepted';
+    }
+
+    // A post is visible to its author, the author's friends, and everyone for
+    // announcements from the CueUp account.
+    function canSeeAuthor(author) {
+      return author == 'cue' || isMe(author) || isFriendWith(author);
+    }
+
     // Players -------------------------------------------------------------
     match /users/{uid} {
       allow read: if signedIn();
@@ -116,7 +132,7 @@ service cloud.firestore {
 
     // Feed ----------------------------------------------------------------
     match /posts/{id} {
-      allow read: if signedIn();
+      allow read: if signedIn() && canSeeAuthor(resource.data.authorId);
       allow create: if signedIn()
         && request.resource.data.authorId == request.auth.uid;
       allow update: if signedIn()
@@ -125,16 +141,21 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
 
       match /comments/{commentId} {
-        allow read: if signedIn();
+        allow read: if signedIn()
+          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
         allow create: if signedIn()
-          && request.resource.data.byId == request.auth.uid;
+          && request.resource.data.byId == request.auth.uid
+          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
         allow update: if false;
         allow delete: if signedIn() && resource.data.byId == request.auth.uid;
       }
 
       match /shabash/{uid} {
-        allow read: if signedIn();
-        allow write: if isMe(uid);
+        allow read: if signedIn()
+          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
+        allow create: if isMe(uid)
+          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
+        allow delete: if isMe(uid);
       }
     }
 

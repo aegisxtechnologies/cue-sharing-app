@@ -50,7 +50,7 @@ Only you can do these steps (they need your Google account):
 
 ## Known limits (fix before launch)
 
-- The feed filters to friends on the device. The rules let any signed-in player read any post, so a determined user could read posts they should not see. Tighten with an audience field and a rule, or fan-out writes.
+- Posts are visible to the author, accepted friends and the CueUp account (enforced in the rules, with comments and Shabash following the post). The "clubs" audience on a post is stored but not enforced yet.
 - "They won't see you or be able to challenge you" after a block is only enforced in the app.
 - Push notifications (Cloud Messaging) are not wired up yet. In-app notifications are.
 - Profile photos are not wired up yet (the Storage rules are ready).

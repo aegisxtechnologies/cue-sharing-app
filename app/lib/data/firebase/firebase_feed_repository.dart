@@ -13,6 +13,9 @@ class FirebaseFeedRepository implements FeedRepository {
 
   static const _recent = 60;
 
+  /// Firestore allows at most 30 values in a `whereIn`. Stay well under it.
+  static const _whereInLimit = 10;
+
   CollectionReference<Json> get _posts => _fb.db.collection('posts');
 
   CollectionReference<Json> get _hidden => _fb.meDoc.collection('hidden');
@@ -84,18 +87,33 @@ class FirebaseFeedRepository implements FeedRepository {
     final blocked = (await _fb.meDoc.collection('blocked').get()).docs
         .map((d) => d.id)
         .toSet();
-    final recent = await _posts
-        .orderBy('createdAt', descending: true)
-        .limit(_recent)
-        .get();
-    final visible = recent.docs.where((doc) {
-      final author = doc.data()['authorId'] as String?;
-      if (hidden.contains(doc.id) || blocked.contains(author)) return false;
-      return author == null ||
-          author == Person.cueUpId ||
-          author == _fb.uid ||
-          friends.contains(author);
+    // The rules only allow reading posts by the player, their friends and
+    // CueUp, so ask for exactly those authors. A query for "all posts" would
+    // be refused.
+    final authors = [
+      _fb.uid,
+      Person.cueUpId,
+      ...friends.where((f) => !blocked.contains(f)),
+    ];
+    final found = <QueryDocumentSnapshot<Json>>[];
+    for (var i = 0; i < authors.length; i += _whereInLimit) {
+      final chunk = authors.skip(i).take(_whereInLimit).toList();
+      final snap = await _posts
+          .where('authorId', whereIn: chunk)
+          .orderBy('createdAt', descending: true)
+          .limit(_recent)
+          .get();
+      found.addAll(snap.docs);
+    }
+    found.sort((a, b) {
+      final x = asDate(a.data()['createdAt']);
+      final y = asDate(b.data()['createdAt']);
+      if (x == null || y == null) return 0;
+      return y.compareTo(x);
     });
+    final visible = found
+        .where((doc) => !hidden.contains(doc.id))
+        .take(_recent);
     return Future.wait(visible.map(_post));
   }
 

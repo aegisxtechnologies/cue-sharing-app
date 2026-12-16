@@ -109,6 +109,41 @@ test("a report can name betting but cannot be read back", async () => {
   );
 });
 
+test("posts are visible to the author, friends and CueUp only", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("friendships/fay_gus").set({ userA: "fay", userB: "gus", status: "accepted" });
+    await db.doc("friendships/fay_hal").set({ userA: "hal", userB: "fay", status: "pending" });
+    await db.doc("posts/p1").set({ authorId: "fay", text: "hi", createdAt: new Date() });
+    await db.doc("posts/p1/comments/c1").set({ byId: "fay", text: "yo" });
+    await db.doc("posts/p2").set({ authorId: "cue", text: "news", createdAt: new Date() });
+  });
+  const read = (uid, path) => env.authenticatedContext(uid).firestore().doc(path).get();
+
+  await assertSucceeds(read("fay", "posts/p1")); // author
+  await assertSucceeds(read("gus", "posts/p1")); // accepted friend (id order is fay_gus)
+  await assertFails(read("hal", "posts/p1")); // request not accepted yet
+  await assertFails(read("ivy", "posts/p1")); // stranger
+  await assertSucceeds(read("ivy", "posts/p2")); // CueUp announcements
+
+  // Comments follow the post.
+  await assertSucceeds(read("gus", "posts/p1/comments/c1"));
+  await assertFails(read("ivy", "posts/p1/comments/c1"));
+
+  // The feed query asks for specific authors, the way the app does.
+  const gus = env.authenticatedContext("gus").firestore();
+  await assertSucceeds(gus.collection("posts").where("authorId", "in", ["gus", "cue", "fay"]).get());
+  // Asking for everyone's posts is refused.
+  await assertFails(gus.collection("posts").get());
+  await assertFails(gus.collection("posts").where("authorId", "in", ["gus", "ivy"]).get());
+
+  // A stranger cannot comment or give Shabash.
+  const ivy = env.authenticatedContext("ivy").firestore();
+  await assertFails(ivy.collection("posts/p1/comments").add({ byId: "ivy", text: "hey" }));
+  await assertFails(ivy.doc("posts/p1/shabash/ivy").set({ at: new Date() }));
+  await assertSucceeds(gus.collection("posts/p1/comments").add({ byId: "gus", text: "hey" }));
+});
+
 // --- Cloud Functions (needs the functions emulator on :5001) ---------------
 
 const AUTH = "http://127.0.0.1:9099";
