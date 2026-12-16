@@ -1,0 +1,78 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/utils/state_holder.dart';
+import '../../../data/providers.dart';
+
+// The phone and code fields live in `data/providers.dart` because signing out
+// (in Profile) clears them too.
+export '../../../data/providers.dart' show otpCodeProvider, phoneProvider;
+
+@immutable
+class Registration {
+  const Registration({
+    this.name = 'Abdullah Khan',
+    this.handle = 'abdullah',
+    this.city = 'Karachi',
+  });
+
+  final String name;
+  final String handle;
+  final String city;
+
+  Registration copyWith({String? name, String? handle, String? city}) {
+    return Registration(
+      name: name ?? this.name,
+      handle: handle ?? this.handle,
+      city: city ?? this.city,
+    );
+  }
+}
+
+/// What the player typed on "Your profile".
+final registrationProvider = holder<Registration>(const Registration());
+
+/// Club ids ticked on "Where do you play?". Crystal Cue Club starts ticked.
+final pickedClubsProvider = holder<Set<String>>({'1'});
+
+class StartActions {
+  StartActions(this._ref);
+
+  final Ref _ref;
+
+  Future<void> sendOtp() async {
+    await _ref.read(authRepositoryProvider).sendOtp(_ref.read(phoneProvider));
+  }
+
+  /// Returns true when the code was right.
+  Future<bool> verify() async {
+    return _ref
+        .read(authRepositoryProvider)
+        .verifyOtp(_ref.read(otpCodeProvider));
+  }
+
+  Future<void> sendRequest(String personId) async {
+    await _ref.read(friendsRepositoryProvider).sendRequest(personId);
+    _ref.refreshAllData();
+  }
+
+  /// Saves the profile and the picked clubs. Called by "Done".
+  Future<void> finishOnboarding() async {
+    final reg = _ref.read(registrationProvider);
+    await _ref
+        .read(profileRepositoryProvider)
+        .updateMe(name: reg.name, handle: reg.handle, city: reg.city);
+
+    final picked = _ref.read(pickedClubsProvider);
+    final clubs = await _ref.read(clubsProvider.future);
+    final clubsRepo = _ref.read(clubsRepositoryProvider);
+    for (final club in clubs) {
+      if (picked.contains(club.id) && !club.joined) {
+        await clubsRepo.toggleJoin(club.id);
+      }
+    }
+    _ref.refreshAllData();
+  }
+}
+
+final startActionsProvider = Provider<StartActions>(StartActions.new);
