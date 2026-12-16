@@ -36,9 +36,10 @@ class ScoreBoard extends StatelessWidget {
       child: CueCard(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _Side(person: left, name: _name(left)),
+            Expanded(
+              child: _Side(person: left, name: _name(left)),
+            ),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -67,7 +68,9 @@ class ScoreBoard extends StatelessWidget {
                 ),
               ],
             ),
-            _Side(person: right, name: _name(right)),
+            Expanded(
+              child: _Side(person: right, name: _name(right)),
+            ),
           ],
         ),
       ),
@@ -83,22 +86,19 @@ class _Side extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 96,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Avatar.person(person, size: 52),
-          const SizedBox(height: 6),
-          Text(
-            name,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppText.body.copyWith(fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Avatar.person(person, size: 52),
+        const SizedBox(height: 6),
+        Text(
+          name,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppText.body.copyWith(fontWeight: FontWeight.w600),
+        ),
+      ],
     );
   }
 }
