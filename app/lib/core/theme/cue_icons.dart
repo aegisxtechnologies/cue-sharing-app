@@ -14,13 +14,13 @@ abstract final class CueIcons {
   static const IconData club = Icons.apartment_outlined;
   static const IconData trophy = Icons.emoji_events_outlined;
   static const IconData user = Icons.person_outline;
-  static const IconData users = Icons.group_outlined;
+  static const IconData users = Icons.people_outline;
   static const IconData bell = Icons.notifications_none;
   static const IconData star = Icons.star_border;
   static const IconData starFilled = Icons.star;
   static const IconData chat = Icons.chat_bubble_outline;
   static const IconData more = Icons.more_vert;
-  static const IconData flag = Icons.flag_outlined;
+  static const IconData flag = Icons.outlined_flag;
   static const IconData shield = Icons.shield_outlined;
   static const IconData sliders = Icons.tune;
   static const IconData signOut = Icons.logout;
