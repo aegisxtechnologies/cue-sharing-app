@@ -1,0 +1,385 @@
+// Runs the Firebase repositories against the local Firebase emulators.
+//
+// 1. Start the emulators (from firebase/):  see firebase/README.md
+// 2. Start an Android emulator, then from app/:
+//      flutter test integration_test/firebase_repositories_test.dart \
+//        --dart-define=USE_FIREBASE=true \
+//        --dart-define=FIREBASE_EMULATOR_HOST=10.0.2.2
+//
+// No Firebase project and no secrets are needed.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:cueup/data/firebase/firebase_auth_repository.dart';
+import 'package:cueup/data/firebase/firebase_bootstrap.dart';
+import 'package:cueup/data/firebase/firebase_clubs_repository.dart';
+import 'package:cueup/data/firebase/firebase_feed_repository.dart';
+import 'package:cueup/data/firebase/firebase_friends_repository.dart';
+import 'package:cueup/data/firebase/firebase_play_repository.dart';
+import 'package:cueup/data/firebase/firebase_profile_repository.dart';
+import 'package:cueup/data/firebase/firebase_pros_repository.dart';
+import 'package:cueup/data/firebase/firebase_services.dart';
+import 'package:cueup/data/models/challenge.dart';
+import 'package:cueup/data/models/match_record.dart';
+import 'package:cueup/data/models/person.dart';
+import 'package:cueup/data/models/post.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+const _project = 'demo-cueup';
+
+Future<Map<String, dynamic>> _getJson(String url) async {
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(Uri.parse(url));
+    final response = await request.close();
+    return jsonDecode(await utf8.decoder.bind(response).join())
+        as Map<String, dynamic>;
+  } finally {
+    client.close();
+  }
+}
+
+/// Writes a document as the emulator's admin (bypasses the rules), the way
+/// staff would add clubs and pros.
+Future<void> _seed(String path, Map<String, Object> fields) async {
+  final client = HttpClient();
+  try {
+    final url =
+        'http://$kEmulatorHost:8080/v1/projects/$_project/databases/(default)/documents/$path';
+    final request = await client.patchUrl(Uri.parse(url));
+    request.headers
+      ..set('Authorization', 'Bearer owner')
+      ..contentType = ContentType.json;
+    request.write(
+      jsonEncode({
+        'fields': {
+          for (final e in fields.entries)
+            e.key: e.value is int
+                ? {'integerValue': '${e.value}'}
+                : {'stringValue': e.value},
+        },
+      }),
+    );
+    final response = await request.close();
+    await response.drain<void>();
+    expect(response.statusCode, 200, reason: 'seeding $path');
+  } finally {
+    client.close();
+  }
+}
+
+Future<void> _eventually(
+  Future<bool> Function() check, {
+  String reason = '',
+}) async {
+  for (var i = 0; i < 40; i++) {
+    if (await check()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  fail('Timed out. $reason');
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  late FirebaseServices fb;
+  late FirebaseAuthRepository auth;
+  late FirebaseProfileRepository profile;
+  late FirebaseFriendsRepository friends;
+  late FirebasePlayRepository play;
+  late FirebaseFeedRepository feed;
+  late FirebaseClubsRepository clubs;
+  late FirebaseProsRepository pros;
+
+  final run = (DateTime.now().microsecondsSinceEpoch % 1000000)
+      .toString()
+      .padLeft(6, '0');
+  // Phone sign-in is tested once, below. The Android SDK reuses a cached code
+  // when the same number asks again within a minute, so to switch between the
+  // two players quickly the other tests use email accounts that exist only in
+  // the emulator. The repositories under test do not care how a player signed
+  // in.
+  const phoneA = 'ali';
+  const phoneB = 'bob';
+  late String uidA;
+  late String uidB;
+
+  Future<void> signIn(String who) async {
+    await fb.auth.signOut();
+    final email = '$who$run@example.test';
+    try {
+      await fb.auth.signInWithEmailAndPassword(
+        email: email,
+        password: 'password123',
+      );
+    } on FirebaseAuthException {
+      await fb.auth.createUserWithEmailAndPassword(
+        email: email,
+        password: 'password123',
+      );
+    }
+  }
+
+  setUpAll(() async {
+    expect(kUseFirebase, isTrue, reason: 'run with USE_FIREBASE=true');
+    expect(kEmulatorHost, isNotEmpty, reason: 'set FIREBASE_EMULATOR_HOST');
+    await initFirebase();
+    fb = FirebaseServices();
+    auth = FirebaseAuthRepository(fb);
+    profile = FirebaseProfileRepository(fb);
+    friends = FirebaseFriendsRepository(fb);
+    play = FirebasePlayRepository(fb);
+    feed = FirebaseFeedRepository(fb);
+    clubs = FirebaseClubsRepository(fb);
+    pros = FirebaseProsRepository(fb);
+
+    await _seed('clubs/c$run', {
+      'name': 'Test Club',
+      'area': 'Gulberg',
+      'city': 'Lahore',
+      'tables': 6,
+      'hours': '12 PM to 2 AM',
+      'about': 'Sample club for tests.',
+    });
+    await _seed('proPlayers/p$run', {
+      'name': 'Test Pro',
+      'city': 'Lahore',
+      'tag': 'Sample',
+      'bio': 'Sample pro for tests.',
+      'source': 'Sample',
+    });
+  });
+
+  test('phone sign-in: a wrong code is refused, the right one signs in', () async {
+    final digits = '301${run}9';
+    await auth.sendOtp(digits);
+    expect(await auth.verifyOtp('000000'), isFalse);
+    expect(auth.isSignedIn, isFalse);
+
+    final codes = await _getJson(
+      'http://$kEmulatorHost:9099/emulator/v1/projects/$_project/verificationCodes',
+    );
+    final mine = (codes['verificationCodes'] as List).lastWhere(
+      (c) => (c as Map)['phoneNumber'] == '+92$digits',
+    ) as Map;
+    expect(await auth.verifyOtp(mine['code'] as String), isTrue);
+    expect(auth.isSignedIn, isTrue);
+    expect(fb.auth.currentUser!.phoneNumber, '+92$digits');
+    await auth.signOut();
+    expect(auth.isSignedIn, isFalse);
+  });
+
+  test('sign in, set up two profiles', () async {
+    await signIn(phoneA);
+    expect(auth.isSignedIn, isTrue);
+    uidA = fb.uid;
+    // Nothing yet: a blank profile at the starting rating.
+    expect((await profile.me()).rating, 1200);
+    final a = await profile.updateMe(
+      name: 'Test Ali',
+      handle: 'ali$run',
+      city: 'Lahore',
+    );
+    expect(a.name, 'Test Ali');
+    expect(a.id, Person.meId);
+    expect(a.rating, 1200);
+
+    await signIn(phoneB);
+    uidB = fb.uid;
+    await profile.updateMe(
+      name: 'Test Bob',
+      handle: 'bob$run',
+      city: 'Karachi',
+    );
+    expect((await profile.me()).name, 'Test Bob');
+  });
+
+  test('friend request, accept, search', () async {
+    // Bob is signed in.
+    final found = await friends.search('ali$run');
+    expect(found.map((p) => p.name), ['Test Ali']);
+    await friends.sendRequest(uidA);
+    expect(
+      (await friends.search('ali$run')).single.relation,
+      Relation.requested,
+    );
+
+    await signIn(phoneA);
+    final incoming = await friends.incomingRequests();
+    expect(incoming.single.name, 'Test Bob');
+    await friends.acceptRequest(uidB);
+    final list = await friends.friends();
+    expect(list.single.name, 'Test Bob');
+    expect(list.single.relation, Relation.friend);
+    expect((await friends.person(uidB))!.isFriend, isTrue);
+    expect((await friends.person(Person.meId))!.isMe, isTrue);
+  });
+
+  late String challengeId;
+  late String matchId;
+
+  test(
+    'challenge, accept, result waits, opponent confirms, rating moves',
+    () async {
+      // Ali is signed in.
+      final created = await play.createChallenge(
+        ChallengeDraft(opponentId: uidB, clubId: 'c$run'),
+      );
+      challengeId = created.id;
+      expect(created.direction, ChallengeDirection.outgoing);
+
+      await signIn(phoneB);
+      final incoming = (await play.challenges()).single;
+      expect(incoming.direction, ChallengeDirection.incoming);
+      expect(incoming.isIncomingPending, isTrue);
+      await play.acceptChallenge(challengeId);
+      expect((await play.challenges()).single.status, ChallengeStatus.accepted);
+
+      // Bob's notification from the challenge trigger.
+      await _eventually(
+        () async => (await profile.notifications()).any(
+          (n) => n.text.contains('challenged you'),
+        ),
+        reason: 'challenge notification',
+      );
+
+      await signIn(phoneA);
+      final entered = await play.submitResult(
+        challengeId: challengeId,
+        mine: 3,
+        theirs: 1,
+        highBreak: 40,
+      );
+      matchId = entered.id;
+      expect(entered.status, MatchStatus.awaiting);
+      // Entering a result does not move the rating.
+      expect((await profile.me()).rating, 1200);
+      expect(await play.challenges(), isEmpty);
+
+      await signIn(phoneB);
+      final waiting = (await play.matches()).single;
+      expect(waiting.status, MatchStatus.toConfirm);
+      expect(waiting.mine, 1);
+      expect(waiting.theirs, 3);
+      expect((await profile.me()).rating, 1200);
+
+      final confirmed = await play.confirmResult(matchId);
+      expect(confirmed.status, MatchStatus.confirmed);
+      expect(confirmed.delta, -12);
+      expect((await profile.me()).rating, 1188);
+
+      await signIn(phoneA);
+      final mine = (await play.matches()).single;
+      expect(mine.isConfirmed, isTrue);
+      expect(mine.won, isTrue);
+      expect(mine.delta, 12);
+      expect((await profile.me()).rating, 1212);
+
+      await _eventually(
+        () async => (await profile.notifications()).any(
+          (n) => n.text.contains('confirmed your result'),
+        ),
+        reason: 'confirmation notification',
+      );
+    },
+  );
+
+  test('a player cannot confirm their own result', () async {
+    await signIn(phoneA);
+    final c = await play.createChallenge(
+      ChallengeDraft(opponentId: uidB, clubId: 'c$run'),
+    );
+    final m = await play.submitResult(
+      challengeId: c.id,
+      mine: 2,
+      theirs: 1,
+      highBreak: 10,
+    );
+    await expectLater(play.confirmResult(m.id), throwsA(anything));
+    // Dispute from the opponent leaves the rating alone.
+    await signIn(phoneB);
+    await play.disputeResult(m.id);
+    expect(
+      (await play.matches()).firstWhere((x) => x.id == m.id).status,
+      MatchStatus.disputed,
+    );
+    expect((await profile.me()).rating, 1188);
+  });
+
+  test('feed: post, shabash, comment, friend sees it, hide, report', () async {
+    await signIn(phoneA);
+    await feed.createPost(kind: PostKind.text, text: 'Anyone for 15 reds?');
+    await feed.shareResult(matchId);
+    var posts = await feed.posts();
+    final post = posts.firstWhere((p) => p.text == 'Anyone for 15 reds?');
+    expect(post.authorId, Person.meId);
+    expect(posts.any((p) => p.kind == PostKind.result), isTrue);
+
+    await feed.toggleLike(post.id);
+    await feed.addComment(post.id, 'Name a time.');
+    posts = await feed.posts();
+    final liked = posts.firstWhere((p) => p.id == post.id);
+    expect(liked.liked, isTrue);
+    expect(liked.likes, 1);
+    expect(liked.comments.single.text, 'Name a time.');
+
+    await signIn(phoneB);
+    posts = await feed.posts();
+    final seen = posts.firstWhere((p) => p.id == post.id);
+    expect(seen.authorId, uidA);
+    expect(seen.liked, isFalse);
+    await feed.report(targetId: post.id, reason: 'Betting or gambling');
+    await feed.hidePost(post.id);
+    expect((await feed.posts()).any((p) => p.id == post.id), isFalse);
+
+    await signIn(phoneA);
+    await feed.deletePost(post.id);
+    expect((await feed.posts()).any((p) => p.id == post.id), isFalse);
+  });
+
+  test('clubs and pros', () async {
+    final before = (await clubs.clubs()).firstWhere((c) => c.id == 'c$run');
+    expect(before.joined, isFalse);
+    await clubs.toggleJoin(before.id);
+    final after = (await clubs.clubs()).firstWhere((c) => c.id == before.id);
+    expect(after.joined, isTrue);
+    expect(after.memberIds, contains(Person.meId));
+    await clubs.suggest(name: 'New club', area: 'DHA', city: 'Karachi');
+
+    final list = await pros.pros();
+    expect(list.any((p) => p.id == 'p$run'), isTrue);
+    await pros.toggleFollow('p$run');
+    expect(await pros.followedIds(), contains('p$run'));
+    await pros.toggleFollow('p$run');
+    expect(await pros.followedIds(), isNot(contains('p$run')));
+  });
+
+  test('settings, block and unblock', () async {
+    final prefs = await profile.notificationPrefs();
+    expect(prefs.challenges, isTrue);
+    await profile.setNotificationPrefs(prefs.copyWith(challenges: false));
+    expect((await profile.notificationPrefs()).challenges, isFalse);
+
+    await profile.markAllNotificationsRead();
+    expect((await profile.notifications()).any((n) => n.unread), isFalse);
+
+    await friends.block(uidB);
+    expect((await friends.blocked()).single.name, 'Test Bob');
+    expect(await friends.friends(), isEmpty);
+    await friends.unblock(uidB);
+    expect(await friends.blocked(), isEmpty);
+  });
+
+  test('delete account removes the profile', () async {
+    await signIn(phoneB);
+    await auth.deleteAccount();
+    expect(auth.isSignedIn, isFalse);
+
+    await signIn(phoneA);
+    expect(await friends.person(uidB), isNull);
+    expect(await play.matches(), isEmpty);
+  });
+}

@@ -8,10 +8,11 @@ app/lib/firebase_options.dart
 app/ios/Runner/GoogleService-Info.plist
 
 # Firebase tooling
-firebase/functions/node_modules/
+node_modules/
 firebase/functions/lib/
 .firebase/
 *-debug.log
+firebase/tests/*.log
 
 # OS
 .DS_Store

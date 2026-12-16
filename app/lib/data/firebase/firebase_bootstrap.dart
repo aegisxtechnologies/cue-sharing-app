@@ -27,7 +27,9 @@ Future<void> initFirebase() async {
 
   await Firebase.initializeApp(
     options: const FirebaseOptions(
-      apiKey: 'demo-key',
+      // Not a real key. It only has to look like one: the Android SDK
+      // checks the format (an "A" and 38 more characters).
+      apiKey: 'AIzaSyDemoKeyForCueUpEmulator0000000000',
       appId: '1:1:android:cueupdemo',
       messagingSenderId: '1',
       projectId: 'demo-cueup',
