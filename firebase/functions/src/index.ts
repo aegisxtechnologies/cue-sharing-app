@@ -1,10 +1,42 @@
 import { initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { eloDelta } from "./elo";
 
 initializeApp();
 const db = getFirestore();
+
+export * from "./notifications";
+
+/**
+ * Removes the signed-in player's profile, posts, comments, matches,
+ * challenges, friendships and the sign-in itself. Players cannot delete their
+ * own user document (see firestore.rules), so this runs here.
+ */
+export const deleteAccount = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+
+  const byField = async (collection: string, field: string) =>
+    (await db.collection(collection).where(field, "==", uid).get()).docs;
+
+  const docs = [
+    ...(await byField("posts", "authorId")),
+    ...(await byField("matches", "playerA")),
+    ...(await byField("matches", "playerB")),
+    ...(await byField("challenges", "fromId")),
+    ...(await byField("challenges", "toId")),
+    ...(await byField("friendships", "userA")),
+    ...(await byField("friendships", "userB")),
+  ];
+  for (const doc of docs) {
+    await db.recursiveDelete(doc.ref);
+  }
+  await db.recursiveDelete(db.doc(`users/${uid}`));
+  await getAuth().deleteUser(uid);
+  return { ok: true };
+});
 
 /**
  * The second player confirms a result. This is the only place a match becomes

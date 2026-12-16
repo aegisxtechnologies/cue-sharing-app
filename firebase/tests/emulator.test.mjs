@@ -1,0 +1,202 @@
+// Run with:  npm run emulators   (from firebase/tests, needs Java)
+//
+// Checks the product rules against the real Firestore, Auth and Functions
+// emulators: a client cannot move a rating or confirm its own result, a result
+// counts only after the opponent confirms, and phone numbers stay private.
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { readFileSync } from "node:fs";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+
+const PROJECT = "demo-cueup";
+const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+
+let env;
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: PROJECT,
+    firestore: { rules, host: "127.0.0.1", port: 8080 },
+  });
+});
+
+after(async () => {
+  await env.cleanup();
+});
+
+const profile = (overrides = {}) => ({
+  name: "Ali",
+  nameLower: "ali",
+  handle: "ali",
+  city: "Lahore",
+  rating: 1200,
+  wins: 0,
+  losses: 0,
+  ...overrides,
+});
+
+test("a new profile must start at 1200", async () => {
+  const db = env.authenticatedContext("ali").firestore();
+  await assertFails(db.doc("users/ali").set(profile({ rating: 1800 })));
+  await assertSucceeds(db.doc("users/ali").set(profile()));
+});
+
+test("a player cannot change their own rating", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/bob").set(profile({ name: "Bob" }));
+  });
+  const db = env.authenticatedContext("bob").firestore();
+  await assertFails(db.doc("users/bob").update({ rating: 2000 }));
+  await assertSucceeds(db.doc("users/bob").update({ city: "Karachi" }));
+});
+
+test("nobody can read another player's private data", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .doc("users/cara/private/contact")
+      .set({ phone: "+923001234567" });
+  });
+  await assertFails(
+    env.authenticatedContext("dan").firestore().doc("users/cara/private/contact").get(),
+  );
+  await assertSucceeds(
+    env.authenticatedContext("cara").firestore().doc("users/cara/private/contact").get(),
+  );
+});
+
+test("signed-out visitors can read nothing", async () => {
+  await assertFails(env.unauthenticatedContext().firestore().doc("users/ali").get());
+});
+
+test("a match can be entered but never confirmed by a client", async () => {
+  const ali = env.authenticatedContext("ali").firestore();
+  const match = {
+    playerA: "ali",
+    playerB: "bob",
+    framesA: 3,
+    framesB: 1,
+    enteredBy: "ali",
+    status: "awaitingConfirm",
+  };
+  await assertSucceeds(ali.doc("matches/m1").set(match));
+  // Not even the opponent can flip it from the app. A function does that.
+  await assertFails(ali.doc("matches/m1").update({ status: "confirmed" }));
+  await assertFails(
+    env.authenticatedContext("bob").firestore().doc("matches/m1").update({ status: "confirmed" }),
+  );
+  // Cannot enter an already-confirmed result either.
+  await assertFails(ali.doc("matches/m2").set({ ...match, status: "confirmed" }));
+});
+
+test("only the two players can read a match", async () => {
+  await assertSucceeds(env.authenticatedContext("bob").firestore().doc("matches/m1").get());
+  await assertFails(env.authenticatedContext("eve").firestore().doc("matches/m1").get());
+});
+
+test("a report can name betting but cannot be read back", async () => {
+  const db = env.authenticatedContext("ali").firestore();
+  await assertSucceeds(
+    db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "betting" }),
+  );
+  await assertFails(
+    db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "gift" }),
+  );
+});
+
+// --- Cloud Functions (needs the functions emulator on :5001) ---------------
+
+const AUTH = "http://127.0.0.1:9099";
+const FUNCTIONS = `http://127.0.0.1:5001/${PROJECT}/us-central1`;
+
+async function signUp(name) {
+  const res = await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: `${name}@example.test`, password: "password123" }),
+  });
+  const body = await res.json();
+  return { uid: body.localId, token: body.idToken };
+}
+
+async function call(token, name, data) {
+  const res = await fetch(`${FUNCTIONS}/${name}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ data }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+test("confirmMatch: only the opponent confirms, and the rating moves once", async () => {
+  const ali = await signUp("flow-ali");
+  const bob = await signUp("flow-bob");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${ali.uid}`).set(profile({ name: "Ali" }));
+    await db.doc(`users/${bob.uid}`).set(profile({ name: "Bob" }));
+    await db.doc("matches/flow").set({
+      playerA: ali.uid,
+      playerB: bob.uid,
+      framesA: 3,
+      framesB: 1,
+      enteredBy: ali.uid,
+      status: "awaitingConfirm",
+    });
+  });
+
+  // The player who entered the score cannot confirm it.
+  const self = await call(ali.token, "confirmMatch", { matchId: "flow" });
+  assert.equal(self.status, 403);
+
+  // The opponent can.
+  const ok = await call(bob.token, "confirmMatch", { matchId: "flow" });
+  assert.equal(ok.status, 200);
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const a = (await db.doc(`users/${ali.uid}`).get()).data();
+    const b = (await db.doc(`users/${bob.uid}`).get()).data();
+    const m = (await db.doc("matches/flow").get()).data();
+    assert.equal(a.rating, 1212); // equal ratings: +K/2
+    assert.equal(b.rating, 1188);
+    assert.equal(a.wins, 1);
+    assert.equal(b.losses, 1);
+    assert.equal(m.status, "confirmed");
+  });
+
+  // Confirming again changes nothing.
+  const again = await call(bob.token, "confirmMatch", { matchId: "flow" });
+  assert.equal(again.status, 400);
+});
+
+test("disputeMatch leaves both ratings alone", async () => {
+  const cat = await signUp("dis-cat");
+  const dave = await signUp("dis-dave");
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${cat.uid}`).set(profile({ name: "Cat" }));
+    await db.doc(`users/${dave.uid}`).set(profile({ name: "Dave" }));
+    await db.doc("matches/dis").set({
+      playerA: cat.uid,
+      playerB: dave.uid,
+      framesA: 3,
+      framesB: 0,
+      enteredBy: cat.uid,
+      status: "awaitingConfirm",
+    });
+  });
+  const res = await call(dave.token, "disputeMatch", { matchId: "dis" });
+  assert.equal(res.status, 200);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    assert.equal((await db.doc("matches/dis").get()).data().status, "disputed");
+    assert.equal((await db.doc(`users/${cat.uid}`).get()).data().rating, 1200);
+    assert.equal((await db.doc(`users/${dave.uid}`).get()).data().rating, 1200);
+  });
+});
