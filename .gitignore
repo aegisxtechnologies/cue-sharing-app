@@ -1,0 +1,18 @@
+# IDE
+.idea/
+*.iml
+
+# Secrets created with the FlutterFire CLI (see CLAUDE.md)
+app/android/app/google-services.json
+app/lib/firebase_options.dart
+app/ios/Runner/GoogleService-Info.plist
+
+# Firebase tooling
+firebase/functions/node_modules/
+firebase/functions/lib/
+.firebase/
+*-debug.log
+
+# OS
+.DS_Store
+Thumbs.db
