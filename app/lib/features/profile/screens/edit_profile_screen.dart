@@ -1,0 +1,104 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/async_scaffold.dart';
+import '../../../core/widgets/cue_button.dart';
+import '../../../core/widgets/cue_chips.dart';
+import '../../../core/widgets/cue_text_field.dart';
+import '../../../core/widgets/cue_toast.dart';
+import '../../../core/widgets/editable_avatar.dart';
+import '../../../core/widgets/screen_scaffold.dart';
+import '../../../data/models/person.dart';
+import '../../../data/providers.dart';
+import '../providers/profile_providers.dart';
+
+/// 43 Edit profile.
+class EditProfileScreen extends ConsumerWidget {
+  const EditProfileScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return AsyncScaffold<Person>(
+      title: 'Edit profile',
+      value: ref.watch(meProvider),
+      onRetry: () => ref.invalidate(meProvider),
+      builder: (me) => _EditProfileForm(me: me),
+    );
+  }
+}
+
+class _EditProfileForm extends ConsumerStatefulWidget {
+  const _EditProfileForm({required this.me});
+
+  final Person me;
+
+  @override
+  ConsumerState<_EditProfileForm> createState() => _EditProfileFormState();
+}
+
+class _EditProfileFormState extends ConsumerState<_EditProfileForm> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.me.name,
+  );
+  late final TextEditingController _handle = TextEditingController(
+    text: widget.me.handle,
+  );
+  late String _city = widget.me.city;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _handle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final router = GoRouter.of(context);
+    await ref
+        .read(profileActionsProvider)
+        .save(
+          name: _name.text.trim().isEmpty ? widget.me.name : _name.text.trim(),
+          handle: _handle.text.trim().isEmpty
+              ? widget.me.handle
+              : _handle.text.trim(),
+          city: _city,
+        );
+    if (router.canPop()) router.pop();
+    showCueToast('Profile saved');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScreenScaffold(
+      title: 'Edit profile',
+      footer: [CueButton(label: 'Save changes', onPressed: _save)],
+      children: [
+        EditableAvatar.person(widget.me),
+        LabeledField(
+          label: 'Full name',
+          child: CueTextField(
+            controller: _name,
+            semanticLabel: 'Full name',
+            textInputAction: TextInputAction.next,
+          ),
+        ),
+        LabeledField(
+          label: 'Username',
+          child: CueTextField(
+            controller: _handle,
+            semanticLabel: 'Username',
+            textInputAction: TextInputAction.done,
+          ),
+        ),
+        LabeledChipGroup<String>(
+          label: 'City',
+          options: [for (final c in kProfileCities) ChipOption(c, c)],
+          selected: _city,
+          onSelected: (c) => setState(() => _city = c),
+        ),
+      ],
+    );
+  }
+}
