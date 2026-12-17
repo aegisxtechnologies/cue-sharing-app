@@ -44,10 +44,20 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     }
   }
 
-  void _next() {
+  Future<void> _next() async {
     if (!mounted) return;
-    final signedIn = ref.read(authRepositoryProvider).isSignedIn;
-    context.go(signedIn ? Routes.feed : Routes.welcome);
+    final auth = ref.read(authRepositoryProvider);
+    var route = Routes.welcome;
+    if (auth.isSignedIn) {
+      try {
+        // Signed in but never finished profile setup: finish it first.
+        route = await auth.hasProfile() ? Routes.feed : Routes.profileSetup;
+      } catch (_) {
+        route = Routes.feed;
+      }
+    }
+    if (!mounted) return;
+    context.go(route);
   }
 
   @override

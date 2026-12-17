@@ -28,6 +28,9 @@ class MockAuthRepository implements AuthRepository {
   bool get isSignedIn => false;
 
   @override
+  Future<bool> hasProfile() async => false;
+
+  @override
   Future<bool> signInWithGoogle() async => true;
 
   @override

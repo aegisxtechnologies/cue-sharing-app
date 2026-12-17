@@ -7,6 +7,9 @@ abstract interface class AuthRepository {
   /// welcome flow.
   bool get isSignedIn;
 
+  /// True when the signed-in player has finished profile setup.
+  Future<bool> hasProfile();
+
   /// Opens the Google account picker. Returns true when the player signed in,
   /// false when they closed the picker.
   Future<bool> signInWithGoogle();

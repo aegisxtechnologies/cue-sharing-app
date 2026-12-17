@@ -10,6 +10,7 @@ import '../../../core/theme/app_text.dart';
 import '../../../core/widgets/brand_marks.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_toast.dart';
+import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
 /// 02 Welcome and phone number. Phone number sign-in only (+92).
@@ -35,7 +36,18 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
     }
     if (!mounted) return;
     setState(() => _busy = false);
-    if (signedIn) context.push(Routes.profileSetup);
+    if (!signedIn) return;
+    // A returning player already has a profile and skips setup.
+    var hasProfile = false;
+    try {
+      hasProfile = await ref.read(authRepositoryProvider).hasProfile();
+    } catch (_) {}
+    if (!mounted) return;
+    if (hasProfile) {
+      context.go(Routes.feed);
+    } else {
+      context.push(Routes.profileSetup);
+    }
   }
 
   @override

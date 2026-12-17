@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/utils/state_holder.dart';
+import '../../../data/firebase/firebase_bootstrap.dart' show kUseFirebase;
 import '../../../data/providers.dart';
 
 // The phone and code fields live in `data/providers.dart` because signing out
@@ -29,8 +30,13 @@ class Registration {
   }
 }
 
-/// What the player typed on "Your profile".
-final registrationProvider = holder<Registration>(const Registration());
+/// What the player typed on "Your profile". The sample name and username are
+/// only for the offline sample data: a real account starts blank.
+final registrationProvider = holder<Registration>(
+  kUseFirebase
+      ? const Registration(name: '', handle: '', city: 'Karachi')
+      : const Registration(),
+);
 
 /// Club ids ticked on "Where do you play?". Crystal Cue Club starts ticked.
 final pickedClubsProvider = holder<Set<String>>({'1'});

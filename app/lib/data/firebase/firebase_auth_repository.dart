@@ -18,6 +18,12 @@ class FirebaseAuthRepository implements AuthRepository {
   bool get isSignedIn => _fb.auth.currentUser != null;
 
   @override
+  Future<bool> hasProfile() async {
+    if (_fb.auth.currentUser == null) return false;
+    return (await _fb.meDoc.get()).exists;
+  }
+
+  @override
   Future<bool> signInWithGoogle() async {
     try {
       await _fb.auth.signInWithProvider(GoogleAuthProvider());

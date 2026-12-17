@@ -7,6 +7,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_chips.dart';
 import '../../../core/widgets/cue_text_field.dart';
+import '../../../core/widgets/cue_toast.dart';
 import '../../../core/widgets/editable_avatar.dart';
 import '../../../core/widgets/screen_scaffold.dart';
 import '../../../core/widgets/step_progress.dart';
@@ -45,7 +46,15 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       footer: [
         CueButton(
           label: 'Continue',
-          onPressed: () => context.push(Routes.pickClub),
+          onPressed: () {
+            if (reg.name.trim().isEmpty) {
+              showCueToast('Enter your name');
+            } else if (reg.handle.trim().isEmpty) {
+              showCueToast('Choose a username');
+            } else {
+              context.push(Routes.pickClub);
+            }
+          },
         ),
       ],
       children: [
