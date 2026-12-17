@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/invite.dart';
 import '../../../core/widgets/cue_button.dart';
-import '../../../core/widgets/cue_toast.dart';
 import '../../../core/widgets/empty_state.dart';
 
 /// "Your feed is empty" with two ways to fix it.
@@ -56,7 +56,7 @@ class FeedEmptyBody extends StatelessWidget {
         CueButton(
           label: 'Invite on WhatsApp',
           kind: CueButtonKind.outline,
-          onPressed: () => showCueToast('Opens WhatsApp with your invite link'),
+          onPressed: inviteOnWhatsApp,
         ),
       ],
     );

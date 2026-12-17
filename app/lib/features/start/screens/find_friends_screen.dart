@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/cue_icons.dart';
+import '../../../core/utils/invite.dart';
 import '../../../core/widgets/async_scaffold.dart';
 import '../../../core/widgets/avatar.dart';
 import '../../../core/widgets/cue_button.dart';
@@ -44,7 +45,7 @@ class FindFriendsScreen extends ConsumerWidget {
         children: [
           const StepProgress(step: 3),
           CueCard(
-            onTap: () => showCueToast('Opens WhatsApp with your invite link'),
+            onTap: inviteOnWhatsApp,
             child: const Row(
               children: [
                 Icon(CueIcons.whatsapp, size: 24, color: AppColors.green),
