@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/app_notification.dart';
 import '../models/person.dart';
+import '../repositories/app_exception.dart';
 import '../repositories/profile_repository.dart';
 import 'firebase_services.dart';
 
@@ -24,13 +25,26 @@ class FirebaseProfileRepository implements ProfileRepository {
   }
 
   @override
+  Future<bool> isUsernameFree(String handle) async {
+    final snap = await _fb.handleDoc(handle.trim().toLowerCase()).get();
+    return !snap.exists || snap.data()?['uid'] == _fb.uid;
+  }
+
+  /// Saves the profile together with its username. A username is a document
+  /// at `handles/{username}` that names its owner, so two players cannot
+  /// share one. The profile and the claim go in one batch, and the rules check
+  /// them as a pair.
+  @override
   Future<Person> updateMe({String? name, String? handle, String? city}) async {
     final doc = await _fb.meDoc.get();
+    final batch = _fb.db.batch();
+    final newHandle = handle?.trim().toLowerCase();
+
     if (!doc.exists) {
       // First time: profile setup.
       final cleanName = (name ?? '').trim();
-      final cleanHandle = (handle ?? '').trim().toLowerCase();
-      await _fb.meDoc.set({
+      final cleanHandle = newHandle ?? '';
+      batch.set(_fb.meDoc, {
         'name': cleanName,
         'nameLower': cleanName.toLowerCase(),
         'handle': cleanHandle,
@@ -40,14 +54,39 @@ class FirebaseProfileRepository implements ProfileRepository {
         'losses': 0,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      batch.set(_fb.handleDoc(cleanHandle), {'uid': _fb.uid});
     } else {
       final changes = <String, Object?>{
         if (name != null) 'name': name.trim(),
         if (name != null) 'nameLower': name.trim().toLowerCase(),
-        if (handle != null) 'handle': handle.trim().toLowerCase(),
+        'handle': ?newHandle,
         'city': ?city,
       };
-      if (changes.isNotEmpty) await _fb.meDoc.update(changes);
+      if (changes.isNotEmpty) batch.update(_fb.meDoc, changes);
+      if (newHandle != null) {
+        // Claiming the username you already have is allowed. It also claims
+        // one that an older profile never had a document for.
+        batch.set(_fb.handleDoc(newHandle), {'uid': _fb.uid});
+        final old = (doc.data()?['handle'] as String?) ?? '';
+        if (old.isNotEmpty && old != newHandle) {
+          // Let go of the old one, if it was really claimed by this player.
+          final oldDoc = await _fb.handleDoc(old).get();
+          if (oldDoc.exists && oldDoc.data()?['uid'] == _fb.uid) {
+            batch.delete(oldDoc.reference);
+          }
+        }
+      }
+    }
+
+    try {
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') {
+        throw const AppException(
+          'That username is not available. Try another.',
+        );
+      }
+      rethrow;
     }
     return me();
   }

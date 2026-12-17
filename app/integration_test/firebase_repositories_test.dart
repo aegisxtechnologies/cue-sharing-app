@@ -24,6 +24,7 @@ import 'package:cueup/data/models/challenge.dart';
 import 'package:cueup/data/models/match_record.dart';
 import 'package:cueup/data/models/person.dart';
 import 'package:cueup/data/models/post.dart';
+import 'package:cueup/data/repositories/app_exception.dart';
 import 'package:cueup/data/repositories/feed_repository.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,12 @@ Future<void> _seed(String path, Map<String, Object> fields) async {
           for (final e in fields.entries)
             e.key: e.value is int
                 ? {'integerValue': '${e.value}'}
+                : e.value is DateTime
+                ? {
+                    'timestampValue': (e.value as DateTime)
+                        .toUtc()
+                        .toIso8601String(),
+                  }
                 : {'stringValue': e.value},
         },
       }),
@@ -71,6 +78,14 @@ Future<void> _seed(String path, Map<String, Object> fields) async {
     client.close();
   }
 }
+
+/// Pretends [uid]'s last action of this [kind] was a minute ago, so the
+/// cooldown the rules enforce (see firestore.rules) is over. The tests act
+/// much faster than a player would.
+Future<void> _cool(String uid, String kind) => _seed(
+  'users/$uid/limits/$kind',
+  {'at': DateTime.now().subtract(const Duration(minutes: 1)), 'ref': 'old'},
+);
 
 Future<void> _eventually(
   Future<bool> Function() check, {
@@ -198,6 +213,25 @@ void main() {
     expect((await profile.me()).name, 'Test Bob');
   });
 
+  test('usernames are unique, and changing one releases the old one', () async {
+    // Bob is signed in. Ali already has this username.
+    expect(await profile.isUsernameFree('ali$run'), isFalse);
+    expect(await profile.isUsernameFree('Ali$run '), isFalse); // other letters
+    await expectLater(
+      profile.updateMe(handle: 'ali$run'),
+      throwsA(isA<AppException>()),
+    );
+    expect((await profile.me()).handle, 'bob$run');
+
+    // His own is free for him, and a change frees the old one.
+    expect(await profile.isUsernameFree('bob$run'), isTrue);
+    await profile.updateMe(handle: 'bobby$run');
+    expect((await profile.me()).handle, 'bobby$run');
+    expect(await profile.isUsernameFree('bob$run'), isTrue);
+    await profile.updateMe(handle: 'bob$run');
+    expect((await profile.me()).handle, 'bob$run');
+  });
+
   test('friend request, accept, search', () async {
     // Bob is signed in.
     final found = await friends.search('ali$run');
@@ -290,6 +324,7 @@ void main() {
 
   test('a player cannot confirm their own result', () async {
     await signIn(phoneA);
+    await _cool(uidA, 'challenge');
     final c = await play.createChallenge(
       ChallengeDraft(opponentId: uidB, clubId: 'c$run'),
     );
@@ -316,7 +351,9 @@ void main() {
 
   test('feed: post, shabash, comment, friend sees it, hide, report', () async {
     await signIn(phoneA);
+    await _cool(uidA, 'post');
     await feed.createPost(kind: PostKind.text, text: 'Anyone for 15 reds?');
+    await _cool(uidA, 'post');
     await feed.shareResult(matchId);
     var posts = await feed.posts();
     final post = posts.firstWhere((p) => p.text == 'Anyone for 15 reds?');
@@ -376,11 +413,13 @@ void main() {
     await profile.updateMe(name: 'Test Dan', handle: 'dan$run', city: 'Lahore');
 
     await signIn(phoneA);
+    await _cool(uidA, 'post');
     await feed.createPost(
       kind: PostKind.text,
       text: 'Club night $run',
       audience: PostAudience.clubs,
     );
+    await _cool(uidA, 'post');
     await feed.createPost(kind: PostKind.text, text: 'Friends only $run');
 
     Future<List<String>> texts() async => [
@@ -405,6 +444,20 @@ void main() {
 
     // The next test expects to start as Ali.
     await signIn(phoneA);
+  });
+
+  test('sending too fast is refused with a clear message', () async {
+    // Ali is signed in and still a friend of Bob.
+    await _cool(uidA, 'challenge');
+    final draft = ChallengeDraft(opponentId: uidB, clubId: 'c$run');
+    await play.createChallenge(draft);
+    await expectLater(
+      play.createChallenge(draft),
+      throwsA(isA<AppException>()),
+    );
+    // Waiting out the cooldown (here by moving the stamp back) lets it through.
+    await _cool(uidA, 'challenge');
+    await play.createChallenge(draft);
   });
 
   test('settings, block and unblock', () async {

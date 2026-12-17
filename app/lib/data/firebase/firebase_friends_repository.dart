@@ -145,12 +145,15 @@ class FirebaseFriendsRepository implements FriendsRepository {
   @override
   Future<void> sendRequest(String personId) async {
     final other = _fb.toUid(personId);
-    await _friendships.doc(_fb.friendshipId(_fb.uid, other)).set({
+    final id = _fb.friendshipId(_fb.uid, other);
+    final batch = _fb.pacedBatch('friendRequest', ref: id);
+    batch.set(_friendships.doc(id), {
       'userA': _fb.uid,
       'userB': other,
       'status': 'pending',
       'createdAt': FieldValue.serverTimestamp(),
     });
+    await _fb.commitPaced(batch);
   }
 
   @override

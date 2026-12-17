@@ -45,16 +45,123 @@ const profile = (overrides = {}) => ({
   ...overrides,
 });
 
+// A profile and its username claim in one batch, the way the app saves it.
+function createProfile(db, uid, overrides = {}) {
+  const p = profile(overrides);
+  const batch = db.batch();
+  batch.set(db.doc(`users/${uid}`), p);
+  if (typeof p.handle === "string" && p.handle.length > 0 && !p.handle.includes("/")) {
+    batch.set(db.doc(`handles/${p.handle}`), { uid });
+  }
+  return batch.commit();
+}
+
+// A write sent together with the cooldown stamp the rules ask for. `ref` is
+// the id of the document the stamp is for (the last part of the first path).
+function paced(db, uid, kind, writes, ref = writes[0][0].split("/").pop()) {
+  const batch = db.batch();
+  batch.set(db.doc(`users/${uid}/limits/${kind}`), { at: now(), ref });
+  for (const [path, data] of writes) batch.set(db.doc(path), data);
+  return batch.commit();
+}
+
+// Pretends the player's last action of this kind was a minute ago, so the
+// cooldown is over and a test can check something else.
+async function cooledDown(uid, kind) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .doc(`users/${uid}/limits/${kind}`)
+      .set({ at: new Date(Date.now() - 60_000), ref: "old" });
+  });
+}
+
+// cooledDown, then paced.
+async function send(db, uid, kind, writes, ref) {
+  await cooledDown(uid, kind);
+  return paced(db, uid, kind, writes, ref);
+}
+
 test("a new profile must start at 1200 with an empty record", async () => {
   const db = env.authenticatedContext("ali").firestore();
-  await assertFails(db.doc("users/ali").set(profile({ rating: 1800 })));
-  await assertFails(db.doc("users/ali").set(profile({ wins: 500 })));
-  await assertFails(db.doc("users/ali").set(profile({ isAdmin: true })));
-  await assertFails(db.doc("users/ali").set(profile({ name: "x".repeat(51), nameLower: "x".repeat(51) })));
+  await assertFails(createProfile(db, "ali", { rating: 1800 }));
+  await assertFails(createProfile(db, "ali", { wins: 500 }));
+  await assertFails(createProfile(db, "ali", { isAdmin: true }));
+  await assertFails(createProfile(db, "ali", { name: "x".repeat(51), nameLower: "x".repeat(51) }));
   await assertFails(
-    db.doc("users/ali").set(profile({ photoUrl: "https://tracker.example/pixel.png" })),
+    createProfile(db, "ali", { photoUrl: "https://tracker.example/pixel.png" }),
   );
-  await assertSucceeds(db.doc("users/ali").set(profile({ createdAt: now() })));
+  await assertSucceeds(createProfile(db, "ali", { createdAt: now() }));
+});
+
+test("two players cannot share a username", async () => {
+  const kay = env.authenticatedContext("kay").firestore();
+  const lou = env.authenticatedContext("lou").firestore();
+  const profileOf = (name, handle) => ({ name, nameLower: name.toLowerCase(), handle });
+
+  await assertSucceeds(createProfile(kay, "kay", profileOf("Kay", "kay_pool")));
+  // The same username, even in other letters, is taken.
+  await assertFails(createProfile(lou, "lou", profileOf("Lou", "kay_pool")));
+  await assertFails(createProfile(lou, "lou", profileOf("Lou", "Kay_Pool")));
+  // A profile with no claim, or a claim for someone else's profile, is refused.
+  await assertFails(lou.doc("users/lou").set(profile({ ...profileOf("Lou", "lou_pool") })));
+  const stealer = lou.batch();
+  stealer.set(lou.doc("users/lou"), profile(profileOf("Lou", "lou_pool")));
+  stealer.set(lou.doc("handles/lou_pool"), { uid: "kay" });
+  await assertFails(stealer.commit());
+  // Nobody can take the username over or delete it from the owner.
+  await assertFails(lou.doc("handles/kay_pool").set({ uid: "lou" }));
+  await assertFails(lou.doc("handles/kay_pool").delete());
+  // Names that look official, and odd shapes, are not allowed.
+  for (const handle of ["cueup", "admin", "ab", "a".repeat(21), "has space", "dots.not.ok"]) {
+    await assertFails(createProfile(lou, "lou", profileOf("Lou", handle)));
+  }
+  // Anyone can check one username, but cannot list them all.
+  await assertSucceeds(lou.doc("handles/kay_pool").get());
+  await assertFails(lou.collection("handles").get());
+  await assertSucceeds(createProfile(lou, "lou", profileOf("Lou", "lou_pool")));
+});
+
+test("changing a username claims the new one and releases the old one", async () => {
+  const max = env.authenticatedContext("max").firestore();
+  const nia = env.authenticatedContext("nia").firestore();
+  const profileOf = (name, handle) => ({ name, nameLower: name.toLowerCase(), handle });
+  await createProfile(max, "max", profileOf("Max", "max_one"));
+  await createProfile(nia, "nia", profileOf("Nia", "nia_one"));
+
+  // Changing it without claiming the new one is refused.
+  await assertFails(max.doc("users/max").update({ handle: "max_two" }));
+  // So is claiming one that Nia holds.
+  const grab = max.batch();
+  grab.update(max.doc("users/max"), { handle: "nia_one" });
+  grab.set(max.doc("handles/nia_one"), { uid: "max" });
+  await assertFails(grab.commit());
+  // Claiming a new one without letting go of the old one would hoard names.
+  const hoard = max.batch();
+  hoard.update(max.doc("users/max"), { handle: "max_two" });
+  hoard.set(max.doc("handles/max_two"), { uid: "max" });
+  await assertFails(hoard.commit());
+  // The proper change: claim the new one, release the old one.
+  const change = max.batch();
+  change.update(max.doc("users/max"), { handle: "max_two" });
+  change.set(max.doc("handles/max_two"), { uid: "max" });
+  change.delete(max.doc("handles/max_one"));
+  await assertSucceeds(change.commit());
+  // The old one is free for anyone now.
+  await assertSucceeds(
+    createProfile(env.authenticatedContext("oz").firestore(), "oz", profileOf("Oz", "max_one")),
+  );
+});
+
+test("a profile from before usernames were claimed can still be edited", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    // A one-letter username, never claimed.
+    await ctx.firestore().doc("users/old").set(profile({ name: "Old", nameLower: "old", handle: "o" }));
+  });
+  const old = env.authenticatedContext("old").firestore();
+  await assertSucceeds(old.doc("users/old").update({ city: "Quetta" }));
+  // It can claim the username it already has. Someone else cannot take it first.
+  await assertSucceeds(old.doc("users/old").update({ handle: "o" }));
 });
 
 test("a player cannot change their own rating", async () => {
@@ -76,21 +183,16 @@ test("nobody can make themselves someone's friend", async () => {
     await ctx.firestore().doc("users/vic").set(profile({ name: "Vic", nameLower: "vic", handle: "vic" }));
   });
   const eve = env.authenticatedContext("eve").firestore();
+  const request = (path, data, ref) => send(eve, "eve", "friendRequest", [[path, data]], ref);
   // Eve names herself on both sides of the eve_vic document, to accept it herself.
-  await assertFails(
-    eve.doc("friendships/eve_vic").set({ userA: "eve", userB: "eve", status: "pending" }),
-  );
+  await assertFails(request("friendships/eve_vic", { userA: "eve", userB: "eve", status: "pending" }));
   // A request under someone else's pair id.
-  await assertFails(
-    eve.doc("friendships/abc_vic").set({ userA: "eve", userB: "vic", status: "pending" }),
-  );
+  await assertFails(request("friendships/abc_vic", { userA: "eve", userB: "vic", status: "pending" }));
   // Straight to accepted.
-  await assertFails(
-    eve.doc("friendships/eve_vic").set({ userA: "eve", userB: "vic", status: "accepted" }),
-  );
+  await assertFails(request("friendships/eve_vic", { userA: "eve", userB: "vic", status: "accepted" }));
   // A normal request works, but only Vic can accept it.
   await assertSucceeds(
-    eve.doc("friendships/eve_vic").set({ userA: "eve", userB: "vic", status: "pending", createdAt: now() }),
+    request("friendships/eve_vic", { userA: "eve", userB: "vic", status: "pending", createdAt: now() }),
   );
   await assertFails(eve.doc("friendships/eve_vic").update({ status: "accepted" }));
   const vic = env.authenticatedContext("vic").firestore();
@@ -116,14 +218,66 @@ test("strangers cannot challenge a player who takes challenges from friends only
     status: "pending",
     createdAt: now(),
   });
-  await assertFails(rob.collection("challenges").add(challenge("sam")));
-  await assertFails(rob.collection("challenges").add(challenge("nobody-set-anything")));
-  await assertSucceeds(rob.collection("challenges").add(challenge("tia")));
+  let n = 0;
+  const ask = (data) => send(rob, "rob", "challenge", [[`challenges/rob${n++}`, data]]);
+  await assertFails(ask(challenge("sam")));
+  await assertFails(ask(challenge("nobody-set-anything")));
+  await assertSucceeds(ask(challenge("tia")));
   // The format ends up in a notification, so it must be one the app offers.
+  await assertFails(ask({ ...challenge("tia"), format: "15 reds. Send money to 0300" }));
+  await assertFails(ask(challenge("rob")));
+});
+
+test("spam is slowed down: one document per stamp, and a cooldown between stamps", async () => {
+  const spam = env.authenticatedContext("spam").firestore();
+  const challenge = (to) => ({
+    fromId: "spam", toId: to, format: "15 reds", frames: 3, clubId: "1",
+    when: "Tonight", message: "", status: "pending", createdAt: now(),
+  });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/target1/private/settings").set({ challengeAudience: "anyone" });
+    await ctx.firestore().doc("users/target2/private/settings").set({ challengeAudience: "anyone" });
+  });
+  await cooledDown("spam", "challenge");
+
+  // No stamp at all: refused.
+  await assertFails(spam.doc("challenges/c1").set(challenge("target1")));
+  // A stamp made for another document does not cover this one.
+  await assertFails(paced(spam, "spam", "challenge", [["challenges/c1", challenge("target1")]], "c2"));
+  // One stamp, two challenges in one batch (a burst): refused.
+  const burst = spam.batch();
+  burst.set(spam.doc("users/spam/limits/challenge"), { at: now(), ref: "c1" });
+  burst.set(spam.doc("challenges/c1"), challenge("target1"));
+  burst.set(spam.doc("challenges/c2"), challenge("target2"));
+  await assertFails(burst.commit());
+  // A stamp with a made-up time (to look old, or far in the future): refused.
+  const backdated = spam.batch();
+  backdated.set(spam.doc("users/spam/limits/challenge"), { at: new Date(2000, 0, 1), ref: "c1" });
+  backdated.set(spam.doc("challenges/c1"), challenge("target1"));
+  await assertFails(backdated.commit());
+
+  // One challenge with its stamp: fine.
+  await assertSucceeds(paced(spam, "spam", "challenge", [["challenges/c1", challenge("target1")]]));
+  // Straight away again: the stamp cannot be replaced yet, so nothing goes out.
+  await assertFails(paced(spam, "spam", "challenge", [["challenges/c2", challenge("target2")]]));
+  // The stamp cannot be deleted to start over.
+  await assertFails(spam.doc("users/spam/limits/challenge").delete());
+  // After the cooldown it works again.
+  await cooledDown("spam", "challenge");
+  await assertSucceeds(paced(spam, "spam", "challenge", [["challenges/c2", challenge("target2")]]));
+
+  // Each kind has its own cooldown, and a stamp for something else is no use.
   await assertFails(
-    rob.collection("challenges").add({ ...challenge("tia"), format: "15 reds. Send money to 0300" }),
+    paced(spam, "spam", "friendRequest", [["challenges/c3", challenge("target2")]], "c3"),
   );
-  await assertFails(rob.collection("challenges").add({ ...challenge("rob") }));
+  await assertFails(spam.doc("users/spam/limits/madeup").set({ at: now(), ref: "x" }));
+  // Nobody can write or read another player's stamps.
+  await assertFails(
+    env.authenticatedContext("other").firestore().doc("users/spam/limits/challenge").get(),
+  );
+  await assertFails(
+    env.authenticatedContext("other").firestore().doc("users/spam/limits/post").set({ at: now(), ref: "p" }),
+  );
 });
 
 test("nobody can read another player's private data", async () => {
@@ -213,15 +367,12 @@ test("only the two players can read a match", async () => {
 
 test("a report can name betting but cannot be read back", async () => {
   const db = env.authenticatedContext("ali").firestore();
+  const report = (id, data) => send(db, "ali", "report", [[`reports/${id}`, data]]);
   await assertSucceeds(
-    db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "betting", createdAt: now() }),
+    report("r1", { reporterId: "ali", targetId: "x", reason: "betting", createdAt: now() }),
   );
-  await assertFails(
-    db.collection("reports").add({ reporterId: "ali", targetId: "x".repeat(200), reason: "spam" }),
-  );
-  await assertFails(
-    db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "gift" }),
-  );
+  await assertFails(report("r2", { reporterId: "ali", targetId: "x".repeat(200), reason: "spam" }));
+  await assertFails(report("r3", { reporterId: "ali", targetId: "x", reason: "gift" }));
 });
 
 test("posts are visible to the author, friends and CueUp only", async () => {
@@ -255,11 +406,15 @@ test("posts are visible to the author, friends and CueUp only", async () => {
   // A stranger cannot comment or give Shabash.
   const ivy = env.authenticatedContext("ivy").firestore();
   await assertFails(
-    ivy.collection("posts/p1/comments").add({ byId: "ivy", text: "hey", createdAt: now() }),
+    send(ivy, "ivy", "comment", [["posts/p1/comments/i1", { byId: "ivy", text: "hey", createdAt: now() }]]),
   );
   await assertFails(ivy.doc("posts/p1/shabash/ivy").set({ at: new Date() }));
   await assertSucceeds(
-    gus.collection("posts/p1/comments").add({ byId: "gus", text: "hey", createdAt: now() }),
+    send(gus, "gus", "comment", [["posts/p1/comments/g1", { byId: "gus", text: "hey", createdAt: now() }]]),
+  );
+  // An empty or huge comment is refused.
+  await assertFails(
+    send(gus, "gus", "comment", [["posts/p1/comments/g2", { byId: "gus", text: "", createdAt: now() }]]),
   );
   // The post's author can remove someone else's comment on their post.
   await env.withSecurityRulesDisabled(async (ctx) => {
@@ -287,16 +442,25 @@ test("posts carry only real results and the server's time", async () => {
     scoreMine: 3, scoreTheirs: 1, format: "15 reds", highBreak: 52, clubId: "1",
     matchId: "won", audience: "friends", createdAt: now(), ...overrides,
   });
-  await assertSucceeds(uma.collection("posts").add(result()));
-  await assertFails(uma.collection("posts").add(result({ scoreMine: 9 }))); // made-up score
-  await assertFails(uma.collection("posts").add(result({ matchId: "waiting", scoreTheirs: 0, highBreak: 0 }))); // not confirmed
-  await assertFails(env.authenticatedContext("wes").firestore().collection("posts").add(result({ authorId: "wes" })));
+  const post = (id, data) => send(uma, "uma", "post", [[`posts/${id}`, data]]);
+  await assertSucceeds(post("r1", result()));
+  await assertFails(post("r2", result({ scoreMine: 9 }))); // made-up score
+  await assertFails(post("r3", result({ matchId: "waiting", scoreTheirs: 0, highBreak: 0 }))); // not confirmed
+  await assertFails(
+    send(env.authenticatedContext("wes").firestore(), "wes", "post", [["posts/r4", result({ authorId: "wes" })]]),
+  );
 
   const text = { authorId: "uma", kind: "text", text: "hi", audience: "friends" };
-  await assertFails(uma.collection("posts").add({ ...text, createdAt: new Date(2099, 0, 1) })); // pinned to the top
-  await assertFails(uma.collection("posts").add({ ...text, createdAt: now(), likes: 9999 }));
-  await assertFails(uma.collection("posts").add({ ...text, createdAt: now(), text: "x".repeat(2001) }));
-  await assertSucceeds(uma.collection("posts").add({ ...text, createdAt: now() }));
+  await assertFails(post("t1", { ...text, createdAt: new Date(2099, 0, 1) })); // pinned to the top
+  await assertFails(post("t2", { ...text, createdAt: now(), likes: 9999 }));
+  await assertFails(post("t3", { ...text, createdAt: now(), text: "x".repeat(2001) }));
+  await assertSucceeds(post("t4", { ...text, createdAt: now() }));
+  // A post with no stamp, or in a burst of two under one stamp, is refused.
+  await assertFails(uma.doc("posts/t5").set({ ...text, createdAt: now() }));
+  await cooledDown("uma", "post");
+  await assertFails(
+    paced(uma, "uma", "post", [["posts/t6", { ...text, createdAt: now() }], ["posts/t7", { ...text, createdAt: now() }]]),
+  );
 });
 
 test("a blocked player cannot reach the player who blocked them", async () => {
@@ -332,12 +496,12 @@ test("a blocked player cannot reach the player who blocked them", async () => {
     await ctx.firestore().doc("friendships/kim_leo").delete();
   });
   await assertFails(
-    leo.doc("friendships/kim_leo").set({ userA: "leo", userB: "kim", status: "pending" }),
+    send(leo, "leo", "friendRequest", [["friendships/kim_leo", { userA: "leo", userB: "kim", status: "pending" }]]),
   );
   await env.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().doc("friendships/kim_leo").set({ userA: "kim", userB: "leo", status: "accepted" });
   });
-  await assertFails(leo.collection("challenges").add(challenge("leo", "kim")));
+  await assertFails(send(leo, "leo", "challenge", [["challenges/b1", challenge("leo", "kim")]]));
   await assertFails(
     leo.doc("matches/blocked1").set({
       playerA: "leo",
@@ -353,9 +517,9 @@ test("a blocked player cannot reach the player who blocked them", async () => {
 
   // Everyone else is unaffected.
   await assertSucceeds(mia.doc("posts/kp").get());
-  await assertSucceeds(mia.collection("challenges").add(challenge("mia", "kim")));
+  await assertSucceeds(send(mia, "mia", "challenge", [["challenges/b2", challenge("mia", "kim")]]));
   // The blocker can still contact the player they blocked, and the list stays private.
-  await assertSucceeds(kim.collection("challenges").add(challenge("kim", "leo")));
+  await assertSucceeds(send(kim, "kim", "challenge", [["challenges/b3", challenge("kim", "leo")]]));
   await assertFails(leo.doc("users/kim/blocked/leo").get());
 });
 
@@ -402,10 +566,10 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
 
   // Members can comment and give Shabash. Strangers cannot.
   await assertSucceeds(
-    as("oli").collection("posts/cp1/comments").add({ byId: "oli", text: "nice", createdAt: now() }),
+    send(as("oli"), "oli", "comment", [["posts/cp1/comments/o1", { byId: "oli", text: "nice", createdAt: now() }]]),
   );
   await assertFails(
-    as("pat").collection("posts/cp1/comments").add({ byId: "pat", text: "hi", createdAt: now() }),
+    send(as("pat"), "pat", "comment", [["posts/cp1/comments/p1", { byId: "pat", text: "hi", createdAt: now() }]]),
   );
   await assertSucceeds(as("oli").doc("posts/cp1/shabash/oli").set({ at: new Date() }));
   await assertFails(as("pat").doc("posts/cp1/shabash/pat").set({ at: new Date() }));
@@ -413,10 +577,21 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
   // Posting: a club post must name a club the author is in, and cannot be moved later.
   const nat = as("nat");
   const mine = { authorId: "nat", kind: "text", text: "x", audience: "clubs", createdAt: now() };
-  await assertSucceeds(nat.collection("posts").add({ ...mine, clubId: "c1" }));
-  await assertFails(nat.collection("posts").add({ ...mine, clubId: "c2" })); // not a member
-  await assertFails(nat.collection("posts").add(mine)); // no club named
-  await assertFails(nat.collection("posts").add({ ...mine, audience: "everyone" }));
+  const natPost = (id, data) => send(nat, "nat", "post", [[`posts/${id}`, data]]);
+  await assertSucceeds(natPost("n1", { ...mine, clubId: "c1" }));
+  await assertFails(natPost("n2", { ...mine, clubId: "c2" })); // not a member
+  await assertFails(natPost("n3", mine)); // no club named
+  await assertFails(natPost("n4", { ...mine, audience: "everyone" }));
+
+  // The copies of one "My clubs" post share a stamp: <id>_0, <id>_1, <id>_2, no more.
+  const copy = { ...mine, clubId: "c1", groupId: "g9" };
+  await assertSucceeds(
+    send(nat, "nat", "post", [["posts/g9_0", copy], ["posts/g9_1", copy], ["posts/g9_2", copy]], "g9"),
+  );
+  await assertFails(
+    send(nat, "nat", "post", [["posts/g8_0", copy], ["posts/g8_1", copy], ["posts/g8_2", copy], ["posts/g8_3", copy]], "g8"),
+  );
+  await assertFails(send(nat, "nat", "post", [["posts/other_0", copy]], "g7"));
   await assertFails(nat.doc("posts/cp1").update({ audience: "friends" }));
   await assertFails(nat.doc("posts/cp1").update({ clubId: "c2" }));
   await assertSucceeds(nat.doc("posts/cp1").update({ text: "club night, edited" }));

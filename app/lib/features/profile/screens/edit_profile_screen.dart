@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/validators.dart';
 import '../../../core/widgets/async_scaffold.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_chips.dart';
@@ -56,13 +57,30 @@ class _EditProfileFormState extends ConsumerState<_EditProfileForm> {
 
   Future<void> _save() async {
     final router = GoRouter.of(context);
+    final handle = _handle.text.trim().isEmpty
+        ? widget.me.handle
+        : _handle.text.trim().toLowerCase();
+    // A username that is not changing is not checked again, so a player whose
+    // older username would not pass today can still save the rest.
+    if (handle != widget.me.handle) {
+      final problem = usernameProblem(handle);
+      if (problem != null) {
+        showCueToast(problem);
+        return;
+      }
+      final free = await ref
+          .read(profileRepositoryProvider)
+          .isUsernameFree(handle);
+      if (!free) {
+        showCueToast('That username is taken. Try another.');
+        return;
+      }
+    }
     await ref
         .read(profileActionsProvider)
         .save(
           name: _name.text.trim().isEmpty ? widget.me.name : _name.text.trim(),
-          handle: _handle.text.trim().isEmpty
-              ? widget.me.handle
-              : _handle.text.trim(),
+          handle: handle,
           city: _city,
         );
     if (router.canPop()) router.pop();

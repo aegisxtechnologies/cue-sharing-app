@@ -173,11 +173,14 @@ class FirebaseFeedRepository implements FeedRepository {
 
   @override
   Future<void> addComment(String postId, String text) {
-    return _posts.doc(postId).collection('comments').add({
+    final ref = _posts.doc(postId).collection('comments').doc();
+    final batch = _fb.pacedBatch('comment', ref: ref.id);
+    batch.set(ref, {
       'byId': _fb.uid,
       'text': text,
       'createdAt': FieldValue.serverTimestamp(),
     });
+    return _fb.commitPaced(batch);
   }
 
   @override
@@ -196,27 +199,33 @@ class FirebaseFeedRepository implements FeedRepository {
       'createdAt': FieldValue.serverTimestamp(),
     };
 
+    // Every post goes out with a cooldown stamp. The stamp names the post's id
+    // (see firestore.rules): one id for a friends post, or <id>_0, <id>_1 and
+    // <id>_2 for the copies of a "My clubs" post.
+    final id = _posts.doc().id;
+
     if (audience == PostAudience.clubs) {
       // One copy per club (at most 3), so the rules and feed queries can
       // check each club on its own. They share a groupId so the feed shows the
       // post once.
       final clubs = (await _myClubIds()).take(_maxClubCopies).toList();
       if (clubs.isNotEmpty) {
-        final groupId = _posts.doc().id;
-        final batch = _fb.db.batch();
-        for (final clubId in clubs) {
-          batch.set(_posts.doc(), {
+        final batch = _fb.pacedBatch('post', ref: id);
+        for (var i = 0; i < clubs.length; i++) {
+          batch.set(_posts.doc('${id}_$i'), {
             ...body(PostAudience.clubs),
-            'clubId': clubId,
-            'groupId': groupId,
+            'clubId': clubs[i],
+            'groupId': id,
           });
         }
-        await batch.commit();
+        await _fb.commitPaced(batch);
         return;
       }
       // Not in any club yet: the post goes to friends only.
     }
-    await _posts.add(body(PostAudience.friends));
+    final batch = _fb.pacedBatch('post', ref: id);
+    batch.set(_posts.doc(id), body(PostAudience.friends));
+    await _fb.commitPaced(batch);
   }
 
   @override
@@ -225,7 +234,9 @@ class FirebaseFeedRepository implements FeedRepository {
     final m = doc.data();
     if (m == null) throw StateError('No such match.');
     final iAmA = m['playerA'] == _fb.uid;
-    await _posts.add({
+    final ref = _posts.doc();
+    final batch = _fb.pacedBatch('post', ref: ref.id);
+    batch.set(ref, {
       'authorId': _fb.uid,
       'kind': PostKind.result.name,
       'text': '',
@@ -239,6 +250,7 @@ class FirebaseFeedRepository implements FeedRepository {
       'audience': PostAudience.friends.name,
       'createdAt': FieldValue.serverTimestamp(),
     });
+    await _fb.commitPaced(batch);
   }
 
   @override
@@ -250,12 +262,15 @@ class FirebaseFeedRepository implements FeedRepository {
 
   @override
   Future<void> report({required String targetId, required String reason}) {
-    return _fb.db.collection('reports').add({
+    final ref = _fb.db.collection('reports').doc();
+    final batch = _fb.pacedBatch('report', ref: ref.id);
+    batch.set(ref, {
       'reporterId': _fb.uid,
       'targetId': targetId == Person.meId ? _fb.uid : targetId,
       'reason': _reasonKey(reason),
       'createdAt': FieldValue.serverTimestamp(),
     });
+    return _fb.commitPaced(batch);
   }
 }
 

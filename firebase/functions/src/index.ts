@@ -33,6 +33,10 @@ export const deleteAccount = onCall(async (request) => {
   for (const doc of docs) {
     await db.recursiveDelete(doc.ref);
   }
+  // Give the username back, so someone else can use it.
+  for (const handle of (await byField("handles", "uid"))) {
+    await handle.ref.delete();
+  }
   await db.recursiveDelete(db.doc(`users/${uid}`));
   await getAuth().deleteUser(uid);
   return { ok: true };

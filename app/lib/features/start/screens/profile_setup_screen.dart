@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/routes.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/validators.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_chips.dart';
 import '../../../core/widgets/cue_text_field.dart';
@@ -11,6 +12,7 @@ import '../../../core/widgets/cue_toast.dart';
 import '../../../core/widgets/editable_avatar.dart';
 import '../../../core/widgets/screen_scaffold.dart';
 import '../../../core/widgets/step_progress.dart';
+import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
 /// 05 Create your profile. Step 1 of 3.
@@ -46,14 +48,26 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       footer: [
         CueButton(
           label: 'Continue',
-          onPressed: () {
+          onPressed: () async {
             if (reg.name.trim().isEmpty) {
               showCueToast('Enter your name');
-            } else if (reg.handle.trim().isEmpty) {
-              showCueToast('Choose a username');
-            } else {
-              context.push(Routes.pickClub);
+              return;
             }
+            final problem = usernameProblem(reg.handle);
+            if (problem != null) {
+              showCueToast(problem);
+              return;
+            }
+            // Tell the player now, not after the last step.
+            final free = await ref
+                .read(profileRepositoryProvider)
+                .isUsernameFree(reg.handle);
+            if (!context.mounted) return;
+            if (!free) {
+              showCueToast('That username is taken. Try another.');
+              return;
+            }
+            context.push(Routes.pickClub);
           },
         ),
       ],

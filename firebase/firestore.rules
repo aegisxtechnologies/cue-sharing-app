@@ -57,6 +57,48 @@ service cloud.firestore {
       return !(field in incoming()) || stampedNow(field);
     }
 
+    // Slowing down spam ------------------------------------------------------
+    //
+    // A rule cannot count writes, so every challenge, friend request, post,
+    // comment and report is written in the same batch as a "stamp" at
+    // users/{me}/limits/{kind}. The stamp holds the time (always the server's)
+    // and the id of the one document it was made for. The stamp itself can only
+    // be replaced after a cooldown, so the next action has to wait.
+    function cooldownSeconds(kind) {
+      return kind == 'challenge' ? 15
+        : kind == 'post' ? 10
+        : kind == 'report' ? 10
+        : kind == 'friendRequest' ? 5
+        : 3;
+    }
+
+    // True when this very request also writes a fresh stamp for `id`.
+    function paced(kind, id) {
+      let stamp = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/limits/$(kind)).data;
+      return stamp.at == request.time && stamp.ref == id;
+    }
+
+    // A "My clubs" post is saved once per club (at most 3), as <id>_0, <id>_1
+    // and <id>_2, so one stamp covers the copies and nothing more.
+    function pacedPost(id) {
+      let stamp = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/limits/post).data;
+      return stamp.at == request.time
+        && (stamp.ref == id
+            || id in [stamp.ref + '_0', stamp.ref + '_1', stamp.ref + '_2']);
+    }
+
+    // Usernames ---------------------------------------------------------------
+    //
+    // Each username is a document at handles/{username} that names its owner,
+    // so no two players can hold the same one. A profile and its username are
+    // always written together in one batch.
+    function validHandle(h) {
+      return h is string
+        && h.matches('[a-z0-9_]{3,20}')
+        && !(h in ['cue', 'cueup', 'admin', 'support', 'official', 'pbsa',
+                   'staff', 'help', 'moderator']);
+    }
+
     // One friendship document per pair, named after the two uids in order.
     function pairId(a, b) {
       return a < b ? a + '_' + b : b + '_' + a;
@@ -144,13 +186,21 @@ service cloud.firestore {
         && incoming().wins == 0
         && incoming().losses == 0
         && stampedNowIfSet('createdAt')
-        && validProfile(incoming());
+        && validProfile(incoming())
+        && validHandle(incoming().handle)
+        && getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.uid == uid;
 
       // Profile edits touch the profile fields only. The rating and the
-      // record belong to the confirmMatch function.
+      // record belong to the confirmMatch function. A new username must be
+      // claimed in the same batch, and the old one released. (An older profile
+      // whose username was never claimed keeps editing everything else.)
       allow update: if isMe(uid)
         && changesOnly(['name', 'nameLower', 'handle', 'city', 'photoUrl'])
-        && validProfile(incoming());
+        && validProfile(incoming())
+        && (incoming().handle == resource.data.handle
+            || (validHandle(incoming().handle)
+                && getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.uid == uid
+                && !existsAfter(/databases/$(database)/documents/handles/$(resource.data.handle))));
 
       allow delete: if false; // account deletion runs in a function
 
@@ -165,6 +215,22 @@ service cloud.firestore {
           && (!('followedPros' in incoming())
               || (incoming().followedPros is list
                   && incoming().followedPros.size() <= 100));
+        allow delete: if false;
+      }
+
+      match /limits/{kind} {
+        allow read: if isMe(uid);
+        allow create: if isMe(uid)
+          && kind in ['challenge', 'friendRequest', 'post', 'comment', 'report']
+          && keysOnly(['at', 'ref'])
+          && incoming().at == request.time
+          && text(incoming().ref, 1, 128);
+        // Replacing the stamp is the cooldown: not before it has passed.
+        allow update: if isMe(uid)
+          && keysOnly(['at', 'ref'])
+          && incoming().at == request.time
+          && text(incoming().ref, 1, 128)
+          && request.time > resource.data.at + duration.value(cooldownSeconds(kind), 's');
         allow delete: if false;
       }
 
@@ -190,6 +256,25 @@ service cloud.firestore {
       }
     }
 
+    // A username document. It names the player who owns it.
+    match /handles/{handle} {
+      // Checking whether one is free is a single lookup, not a list.
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && validHandle(handle)
+        && keysOnly(['uid'])
+        && incoming().uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.handle == handle;
+      // Re-claiming your own (older profiles are backfilled this way).
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && keysOnly(['uid'])
+        && incoming().uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.handle == handle;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow list: if false;
+    }
+
     match /friendships/{id} {
       allow read: if signedIn()
         && (resource.data.userA == request.auth.uid
@@ -207,7 +292,8 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && stampedNowIfSet('createdAt')
         && exists(/databases/$(database)/documents/users/$(incoming().userB))
-        && !blockedBy(incoming().userB);
+        && !blockedBy(incoming().userB)
+        && paced('friendRequest', id);
       // Only the player who received the request accepts it, and only the
       // status changes.
       allow update: if signedIn()
@@ -261,7 +347,8 @@ service cloud.firestore {
         && text(incoming().message, 0, 500)
         && stampedNow('createdAt')
         && !blockedBy(incoming().toId)
-        && acceptsChallengeFrom(incoming().toId);
+        && acceptsChallengeFrom(incoming().toId)
+        && paced('challenge', id);
       allow update: if signedIn()
         && isPlayerIn(resource.data)
         && changesOnly(['status'])
@@ -345,7 +432,8 @@ service cloud.firestore {
                      'clubId', 'groupId', 'createdAt', 'opponentId',
                      'scoreMine', 'scoreTheirs', 'format', 'highBreak',
                      'matchId'])
-        && validPost(incoming());
+        && validPost(incoming())
+        && pacedPost(id);
       // Only the text of your own post can change.
       allow update: if signedIn()
         && resource.data.authorId == request.auth.uid
@@ -364,7 +452,8 @@ service cloud.firestore {
           && incoming().byId == request.auth.uid
           && text(incoming().text, 1, 1000)
           && stampedNow('createdAt')
-          && canSeePost(post());
+          && canSeePost(post())
+          && paced('comment', commentId);
         allow update: if false;
         // The commenter, or the author of the post, can remove a comment.
         allow delete: if signedIn()
@@ -387,7 +476,8 @@ service cloud.firestore {
         && incoming().reporterId == request.auth.uid
         && text(incoming().targetId, 1, 128)
         && incoming().reason in ['spam', 'abuse', 'fakeScore', 'betting', 'other']
-        && stampedNowIfSet('createdAt');
+        && stampedNowIfSet('createdAt')
+        && paced('report', id);
       allow read, update, delete: if false;
     }
 
