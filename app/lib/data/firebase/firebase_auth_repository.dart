@@ -18,6 +18,22 @@ class FirebaseAuthRepository implements AuthRepository {
   bool get isSignedIn => _fb.auth.currentUser != null;
 
   @override
+  Future<bool> signInWithGoogle() async {
+    try {
+      await _fb.auth.signInWithProvider(GoogleAuthProvider());
+      return true;
+    } on FirebaseAuthException catch (e) {
+      // The player closed the Google picker.
+      if (e.code == 'canceled' ||
+          e.code == 'web-context-canceled' ||
+          e.code == 'popup-closed-by-user') {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  @override
   Future<void> sendOtp(String phoneDigits) async {
     final sent = Completer<void>();
     await _fb.auth.verifyPhoneNumber(

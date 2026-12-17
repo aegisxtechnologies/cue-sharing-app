@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// google-services.json is created by the FlutterFire CLI and is not in git.
+// Without it the app still builds and runs on sample data or the emulators.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "pk.cueup.cueup"
     compileSdk = flutter.compileSdkVersion

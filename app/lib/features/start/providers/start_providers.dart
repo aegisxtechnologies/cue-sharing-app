@@ -40,6 +40,11 @@ class StartActions {
 
   final Ref _ref;
 
+  /// Returns true when the player signed in with Google.
+  Future<bool> signInWithGoogle() {
+    return _ref.read(authRepositoryProvider).signInWithGoogle();
+  }
+
   Future<void> sendOtp() async {
     await _ref.read(authRepositoryProvider).sendOtp(_ref.read(phoneProvider));
   }

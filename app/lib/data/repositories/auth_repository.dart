@@ -1,8 +1,15 @@
-/// Phone number sign-in only (+92). No email, no password.
+/// Sign-in with a Google account. No password is stored by the app.
+///
+/// The phone code methods are kept for a later release but are not used by
+/// the welcome screen.
 abstract interface class AuthRepository {
   /// True when a player is already signed in, so the app can skip the
   /// welcome flow.
   bool get isSignedIn;
+
+  /// Opens the Google account picker. Returns true when the player signed in,
+  /// false when they closed the picker.
+  Future<bool> signInWithGoogle();
 
   /// Sends a 6-digit code by SMS. [phoneDigits] is the 10 digits after +92.
   Future<void> sendOtp(String phoneDigits);

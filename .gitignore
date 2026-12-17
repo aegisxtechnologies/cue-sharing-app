@@ -6,6 +6,7 @@
 app/android/app/google-services.json
 app/lib/firebase_options.dart
 app/ios/Runner/GoogleService-Info.plist
+app/firebase.json
 
 # Firebase tooling
 node_modules/

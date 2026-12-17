@@ -12,6 +12,13 @@ const bool kUseFirebase = bool.fromEnvironment('USE_FIREBASE');
 /// emulator). Leave it out to use a real project.
 const String kEmulatorHost = String.fromEnvironment('FIREBASE_EMULATOR_HOST');
 
+/// Run with `--dart-define=FIREBASE_TEST_PHONE=true` on an emulator to skip
+/// Google's app verification (Play Integrity, then a reCAPTCHA page that often
+/// fails on emulators). It only works for the fictional test numbers listed in
+/// the Firebase console under Authentication > Phone, so it cannot be used to
+/// sign in with a real number. Leave it off on real phones.
+const bool kTestPhoneOnly = bool.fromEnvironment('FIREBASE_TEST_PHONE');
+
 /// Starts Firebase. A no-op when the app runs on sample data.
 ///
 /// Emulator mode needs no project and no secrets: it uses a made-up `demo-`
@@ -22,6 +29,11 @@ Future<void> initFirebase() async {
 
   if (kEmulatorHost.isEmpty) {
     await Firebase.initializeApp();
+    if (kTestPhoneOnly) {
+      await FirebaseAuth.instance.setSettings(
+        appVerificationDisabledForTesting: true,
+      );
+    }
     return;
   }
 

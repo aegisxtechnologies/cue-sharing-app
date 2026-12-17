@@ -17,7 +17,7 @@ The design is finished. Do not redesign it. Build it.
 
 - App: Flutter (stable channel) and Dart. One codebase for Android and iPhone. Material 3. The same look on both. Android is the first release.
 - State: Riverpod. Routing: go_router.
-- Backend: Firebase. Authentication (phone number OTP), Cloud Firestore, Cloud Storage, Cloud Messaging, Cloud Functions (TypeScript).
+- Backend: Firebase. Authentication (Google sign-in; the phone OTP code is kept but not used), Cloud Firestore, Cloud Storage, Cloud Messaging, Cloud Functions (TypeScript).
 - No Rust, no custom server in Phase 1.
 - IDE: Android Studio with the Flutter and Dart plugins.
 
@@ -70,7 +70,7 @@ Take exact values from the `:root` CSS variables in the prototype HTML. Known va
 1. No betting and no money. "Betting or gambling" exists only as a report reason.
 2. A result counts only after the other player confirms it. The rating changes only then. There is a dispute path.
 3. Rating is Elo-style: start 1200, K = 24. The rating is written by a Cloud Function, never by the app.
-4. Phone number sign-in only (+92). No email or password. Never show a phone number to another user.
+4. Google sign-in only (changed from phone OTP by the owner). No email or password form. Never show a player's email or phone number to another user.
 5. Pakistan pros come from news reports. The UI says it is not an official PBSA ranking. Keep that text.
 6. All names, clubs and ratings in the sample data are invented. Keep them as sample data only.
 

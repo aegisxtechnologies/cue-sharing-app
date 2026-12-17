@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,10 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text.dart';
-import '../../../core/utils/validators.dart';
 import '../../../core/widgets/brand_marks.dart';
 import '../../../core/widgets/cue_button.dart';
-import '../../../core/widgets/cue_text_field.dart';
 import '../../../core/widgets/cue_toast.dart';
 import '../providers/start_providers.dart';
 
@@ -24,27 +21,21 @@ class WelcomeScreen extends ConsumerStatefulWidget {
 }
 
 class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
-  late final TextEditingController _controller = TextEditingController(
-    text: ref.read(phoneProvider),
-  );
+  bool _busy = false;
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _sendCode() async {
-    final digits = _controller.text.replaceAll(RegExp(r'\D'), '');
-    if (!isValidMobile(digits)) {
-      showCueToast('Enter your 10-digit mobile number');
-      return;
+  Future<void> _signIn() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    bool signedIn;
+    try {
+      signedIn = await ref.read(startActionsProvider).signInWithGoogle();
+    } catch (_) {
+      if (mounted) showCueToast('Could not sign in. Try again.');
+      signedIn = false;
     }
-    ref.read(phoneProvider.notifier).set(digits);
-    ref.read(otpCodeProvider.notifier).set('');
-    await ref.read(startActionsProvider).sendOtp();
     if (!mounted) return;
-    context.push(Routes.otp);
+    setState(() => _busy = false);
+    if (signedIn) context.push(Routes.profileSetup);
   }
 
   @override
@@ -87,24 +78,10 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                           style: AppText.bodyMuted,
                         ),
                         const SizedBox(height: 14),
-                        LabeledField(
-                          label: 'Mobile number',
-                          child: CueTextField(
-                            controller: _controller,
-                            prefixText: '+92',
-                            hintText: '3XX XXXXXXX',
-                            semanticLabel: 'Mobile number, after +92',
-                            keyboardType: TextInputType.phone,
-                            maxLength: 10,
-                            textInputAction: TextInputAction.done,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            onSubmitted: (_) => _sendCode(),
-                          ),
+                        CueButton(
+                          label: 'Continue with Google',
+                          onPressed: _signIn,
                         ),
-                        const SizedBox(height: 14),
-                        CueButton(label: 'Send code', onPressed: _sendCode),
                         const SizedBox(height: 14),
                         const Center(
                           child: Text(
