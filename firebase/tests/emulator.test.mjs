@@ -144,6 +144,52 @@ test("posts are visible to the author, friends and CueUp only", async () => {
   await assertSucceeds(gus.collection("posts/p1/comments").add({ byId: "gus", text: "hey" }));
 });
 
+test("a blocked player cannot reach the player who blocked them", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    // Kim blocked Leo. Mia is a normal friend of Kim.
+    await db.doc("users/kim/blocked/leo").set({ at: new Date() });
+    await db.doc("friendships/kim_leo").set({ userA: "kim", userB: "leo", status: "accepted" });
+    await db.doc("friendships/kim_mia").set({ userA: "kim", userB: "mia", status: "accepted" });
+    await db.doc("posts/kp").set({ authorId: "kim", text: "hi", createdAt: new Date() });
+    await db.doc("posts/lp").set({ authorId: "leo", text: "yo", createdAt: new Date() });
+  });
+  const leo = env.authenticatedContext("leo").firestore();
+  const mia = env.authenticatedContext("mia").firestore();
+  const kim = env.authenticatedContext("kim").firestore();
+
+  // Leo cannot ask Kim for friendship, challenge her or enter a result with her.
+  await assertFails(
+    leo.doc("friendships/kim_leo2").set({ userA: "leo", userB: "kim", status: "pending" }),
+  );
+  await assertFails(
+    leo.collection("challenges").add({ fromId: "leo", toId: "kim", status: "pending" }),
+  );
+  await assertFails(
+    leo.doc("matches/blocked1").set({
+      playerA: "leo",
+      playerB: "kim",
+      enteredBy: "leo",
+      status: "awaitingConfirm",
+    }),
+  );
+  // Even if an old friendship document is still there, Leo cannot see Kim's posts.
+  await assertFails(leo.doc("posts/kp").get());
+  // Kim does not see the blocked player's posts either.
+  await assertFails(kim.doc("posts/lp").get());
+
+  // Everyone else is unaffected.
+  await assertSucceeds(mia.doc("posts/kp").get());
+  await assertSucceeds(
+    mia.collection("challenges").add({ fromId: "mia", toId: "kim", status: "pending" }),
+  );
+  // The blocker can still contact the player they blocked, and the list stays private.
+  await assertSucceeds(
+    kim.collection("challenges").add({ fromId: "kim", toId: "leo", status: "pending" }),
+  );
+  await assertFails(leo.doc("users/kim/blocked/leo").get());
+});
+
 // --- Cloud Functions (needs the functions emulator on :5001) ---------------
 
 const AUTH = "http://127.0.0.1:9099";
