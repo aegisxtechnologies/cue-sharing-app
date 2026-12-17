@@ -38,7 +38,7 @@ class ResultPendingScreen extends ConsumerWidget {
             CueButton(
               label: 'Remind $name',
               kind: CueButtonKind.outline,
-              onPressed: () => showCueToast('Reminder sent'),
+              onPressed: () => showCueToast('Reminders aren’t available yet'),
             ),
             CueButton(
               label: 'Back to Play',

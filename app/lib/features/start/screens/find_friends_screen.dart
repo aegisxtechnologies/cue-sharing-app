@@ -60,24 +60,6 @@ class FindFriendsScreen extends ConsumerWidget {
               ],
             ),
           ),
-          CueCard(
-            onTap: () => showCueToast('Asks for contacts permission'),
-            child: const Row(
-              children: [
-                Icon(CueIcons.contacts, size: 24, color: AppColors.muted),
-                SizedBox(width: 12),
-                Expanded(
-                  child: TitleBlock(
-                    'Find friends in your contacts',
-                    lines: [
-                      'We only match contacts who already use CueUp. Nothing is shared.',
-                    ],
-                  ),
-                ),
-                Icon(CueIcons.chevron, size: 18, color: AppColors.muted),
-              ],
-            ),
-          ),
           const SectionHeader('People you may know'),
           for (final p in people) _SuggestionRow(person: p),
         ],
