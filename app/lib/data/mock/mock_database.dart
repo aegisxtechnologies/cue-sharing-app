@@ -53,7 +53,9 @@ class MockDatabase {
 
   Club requireClub(String id) => clubs.firstWhere((c) => c.id == id);
 
-  /// Mirrors `applyResult` in the prototype. Elo-style, start 1200, K = 24.
+  bool hasSelectedStartingRating = false;
+
+  /// Mirrors `applyResult` in the prototype. Elo-style with K = 24.
   /// In production a Cloud Function does this after both players confirm.
   MatchRecord applyConfirmedResult(MatchRecord m) {
     final opponent = requirePerson(m.opponentId);

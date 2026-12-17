@@ -34,11 +34,24 @@ Used on a phone at or around a club table, often one-handed and in low light. Re
 
 - Sign-in is by phone number (OTP, +92 numbers). No email or password.
 - A result counts only when the other player confirms it. There is a dispute path (wrong frame count, we did not play, wrong opponent, something else).
-- Rating is Elo-style (working K = 24). Starting rating 1200.
+- Rating is Elo-style (K = 24). After entering their name, username and city, new players choose one of seven starting ratings on a separate screen. After setup, confirmed matches change the rating.
+
 - No betting and no money in the product. "Betting or gambling" exists only as a report reason.
 - Pakistan pros data comes from news reports (Dawn, Geo, Daily Times, Business Recorder, January 2026). There is no public PBSA API. The UI says this is not an official PBSA ranking. Never present it as official.
 - Moderation in Phase 1: report post, block user, report fake score.
 - Undecided: UI language (English today; Urdu or Roman Urdu not decided), real club list and how clubs get verified, app store name (CueUp is a working name), first launch city.
+
+## Rating tiers
+
+| Elo | Tier | Starting Elo |
+| --- | --- | ---: |
+| Below 400 | Beginner | 200 |
+| 400–799 | Intermediate | 600 |
+| 800–1199 | Shotmaker | 900 |
+| 1200–1599 | Break Builder | 1200 |
+| 1600–1999 | Club Ace | 1600 |
+| 2000–2399 | Cue Master | 2000 |
+| 2400+ | Snooker Legend | 2400 |
 
 ## Brand Commitments
 

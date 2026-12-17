@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-/// Starting rating for every new player.
+/// Rating of the seeded mock player before profile setup.
 const int kStartRating = 1200;
 
 /// Elo K factor.

@@ -61,8 +61,17 @@ class MockProfileRepository implements ProfileRepository {
   }
 
   @override
-  Future<Person> updateMe({String? name, String? handle, String? city}) async {
-    _db.putPerson(_db.me.copyWith(name: name, handle: handle, city: city));
+  Future<Person> updateMe({
+    String? name,
+    String? handle,
+    String? city,
+    StartingRating? startingRating,
+  }) async {
+    final rating = _db.hasSelectedStartingRating ? null : startingRating?.elo;
+    _db.putPerson(
+      _db.me.copyWith(name: name, handle: handle, city: city, rating: rating),
+    );
+    if (rating != null) _db.hasSelectedStartingRating = true;
     return _db.me;
   }
 

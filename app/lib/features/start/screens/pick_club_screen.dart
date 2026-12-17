@@ -16,7 +16,7 @@ import '../../../data/models/club.dart';
 import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
-/// 06 Where do you play? Step 2 of 3.
+/// 06 Where do you play? Step 3 of 4.
 class PickClubScreen extends ConsumerWidget {
   const PickClubScreen({super.key});
 
@@ -53,7 +53,7 @@ class PickClubScreen extends ConsumerWidget {
           ),
         ],
         children: [
-          const StepProgress(step: 2),
+          const StepProgress(step: 3, total: 4),
           const Text(
             'Pick the clubs you play at. You can change this later.',
             style: AppText.bodyMuted,

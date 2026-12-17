@@ -47,7 +47,7 @@ const profile = (overrides = {}) => ({
 
 // A profile and its username claim in one batch, the way the app saves it.
 function createProfile(db, uid, overrides = {}) {
-  const p = profile(overrides);
+  const p = profile({ rating: 600, ...overrides });
   const batch = db.batch();
   batch.set(db.doc(`users/${uid}`), p);
   if (typeof p.handle === "string" && p.handle.length > 0 && !p.handle.includes("/")) {
@@ -82,8 +82,9 @@ async function send(db, uid, kind, writes, ref) {
   return paced(db, uid, kind, writes, ref);
 }
 
-test("a new profile must start at 1200 with an empty record", async () => {
+test("a new profile must select an allowed rating and have an empty record", async () => {
   const db = env.authenticatedContext("ali").firestore();
+  await assertFails(createProfile(db, "ali", { rating: 2500 }));
   await assertFails(createProfile(db, "ali", { rating: 1800 }));
   await assertFails(createProfile(db, "ali", { wins: 500 }));
   await assertFails(createProfile(db, "ali", { isAdmin: true }));
@@ -92,6 +93,17 @@ test("a new profile must start at 1200 with an empty record", async () => {
     createProfile(db, "ali", { photoUrl: "https://tracker.example/pixel.png" }),
   );
   await assertSucceeds(createProfile(db, "ali", { createdAt: now() }));
+  await assertFails(db.doc("users/ali").update({ rating: 900 }));
+
+  for (const rating of [200, 900, 1200, 1600, 2000, 2400]) {
+    const uid = `player_${rating}`;
+    await assertSucceeds(
+      createProfile(env.authenticatedContext(uid).firestore(), uid, {
+        handle: uid,
+        rating,
+      }),
+    );
+  }
 });
 
 test("two players cannot share a username", async () => {

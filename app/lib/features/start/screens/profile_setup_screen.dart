@@ -15,7 +15,7 @@ import '../../../core/widgets/step_progress.dart';
 import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
-/// 05 Create your profile. Step 1 of 3.
+/// 05 Create your profile. Step 1 of 4.
 class ProfileSetupScreen extends ConsumerStatefulWidget {
   const ProfileSetupScreen({super.key});
 
@@ -67,12 +67,12 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
               showCueToast('That username is taken. Try another.');
               return;
             }
-            context.push(Routes.pickClub);
+            context.push(Routes.chooseStartingRating);
           },
         ),
       ],
       children: [
-        const StepProgress(step: 1),
+        const StepProgress(step: 1, total: 4),
         EditableAvatar(initials: _initials(reg.name)),
         LabeledField(
           label: 'Full name',

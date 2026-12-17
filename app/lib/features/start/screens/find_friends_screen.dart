@@ -19,7 +19,7 @@ import '../../../data/models/person.dart';
 import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
-/// 07 Find your friends. Step 3 of 3. Done goes to the feed.
+/// 07 Find your friends. Step 4 of 4. Done goes to the feed.
 class FindFriendsScreen extends ConsumerWidget {
   const FindFriendsScreen({super.key});
 
@@ -43,7 +43,7 @@ class FindFriendsScreen extends ConsumerWidget {
           ),
         ],
         children: [
-          const StepProgress(step: 3),
+          const StepProgress(step: 4, total: 4),
           CueCard(
             onTap: inviteOnWhatsApp,
             child: const Row(

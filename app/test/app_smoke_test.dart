@@ -1,6 +1,7 @@
 import 'package:cueup/app.dart';
 import 'package:cueup/core/router/app_router.dart';
 import 'package:cueup/core/router/routes.dart';
+import 'package:cueup/data/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +29,52 @@ Future<void> _open(WidgetTester tester, String location) async {
 }
 
 void main() {
+  testWidgets('profile details lead to a separate starting rating screen', (
+    tester,
+  ) async {
+    await _open(tester, Routes.profileSetup);
+    expect(find.text('Your profile'), findsOneWidget);
+    expect(find.text('Beginner'), findsNothing);
+
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Starting rating'), findsOneWidget);
+
+    await tester.tap(find.text('Continue'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('Starting rating'), findsOneWidget);
+
+    for (final title in [
+      'Beginner',
+      'Intermediate',
+      'Shotmaker',
+      'Break Builder',
+      'Club Ace',
+      'Cue Master',
+      'Snooker Legend',
+    ]) {
+      expect(find.text(title), findsOneWidget);
+    }
+    final legend = find.text('Snooker Legend');
+    await tester.ensureVisible(legend);
+    await tester.tap(legend);
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Where do you play?'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CueUpApp)),
+    );
+    final player = await container.read(profileRepositoryProvider).me();
+    expect(player.rating, 2400);
+  });
+
   testWidgets('the feed opens with the five tabs', (tester) async {
     await _open(tester, Routes.feed);
 

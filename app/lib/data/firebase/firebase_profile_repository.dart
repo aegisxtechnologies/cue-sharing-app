@@ -8,8 +8,8 @@ import 'firebase_services.dart';
 
 /// The signed-in player's profile, notifications and settings.
 ///
-/// The rating is never written here. A new profile starts at 1200 (the rules
-/// insist on it) and after that only Cloud Functions change it.
+/// A new profile gets the selected starting rating. Only Cloud Functions
+/// can change it once the profile exists.
 class FirebaseProfileRepository implements ProfileRepository {
   FirebaseProfileRepository(this._fb);
 
@@ -35,13 +35,20 @@ class FirebaseProfileRepository implements ProfileRepository {
   /// share one. The profile and the claim go in one batch, and the rules check
   /// them as a pair.
   @override
-  Future<Person> updateMe({String? name, String? handle, String? city}) async {
+  Future<Person> updateMe({
+    String? name,
+    String? handle,
+    String? city,
+    StartingRating? startingRating,
+  }) async {
     final doc = await _fb.meDoc.get();
     final batch = _fb.db.batch();
     final newHandle = handle?.trim().toLowerCase();
 
     if (!doc.exists) {
-      // First time: profile setup.
+      if (startingRating == null) {
+        throw const AppException('Choose your starting rating.');
+      }
       final cleanName = (name ?? '').trim();
       final cleanHandle = newHandle ?? '';
       batch.set(_fb.meDoc, {
@@ -49,7 +56,7 @@ class FirebaseProfileRepository implements ProfileRepository {
         'nameLower': cleanName.toLowerCase(),
         'handle': cleanHandle,
         'city': city ?? '',
-        'rating': 1200,
+        'rating': startingRating.elo,
         'wins': 0,
         'losses': 0,
         'createdAt': FieldValue.serverTimestamp(),

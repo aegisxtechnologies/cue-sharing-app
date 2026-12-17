@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/utils/state_holder.dart';
 import '../../../data/firebase/firebase_bootstrap.dart' show kUseFirebase;
+import '../../../data/models/person.dart';
 import '../../../data/providers.dart';
 
 // The phone and code fields live in `data/providers.dart` because signing out
@@ -15,17 +16,25 @@ class Registration {
     this.name = 'Abdullah Khan',
     this.handle = 'abdullah',
     this.city = 'Karachi',
+    this.startingRating,
   });
 
   final String name;
   final String handle;
   final String city;
+  final StartingRating? startingRating;
 
-  Registration copyWith({String? name, String? handle, String? city}) {
+  Registration copyWith({
+    String? name,
+    String? handle,
+    String? city,
+    StartingRating? startingRating,
+  }) {
     return Registration(
       name: name ?? this.name,
       handle: handle ?? this.handle,
       city: city ?? this.city,
+      startingRating: startingRating ?? this.startingRating,
     );
   }
 }
@@ -72,7 +81,12 @@ class StartActions {
     final reg = _ref.read(registrationProvider);
     await _ref
         .read(profileRepositoryProvider)
-        .updateMe(name: reg.name, handle: reg.handle, city: reg.city);
+        .updateMe(
+          name: reg.name,
+          handle: reg.handle,
+          city: reg.city,
+          startingRating: reg.startingRating,
+        );
 
     final picked = _ref.read(pickedClubsProvider);
     final clubs = await _ref.read(clubsProvider.future);

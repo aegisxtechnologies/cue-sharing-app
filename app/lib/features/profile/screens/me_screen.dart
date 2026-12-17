@@ -12,6 +12,7 @@ import '../../../core/widgets/cue_card.dart';
 import '../../../core/widgets/cue_pill.dart';
 import '../../../core/widgets/list_widgets.dart';
 import '../../../core/widgets/screen_scaffold.dart';
+import '../../../data/models/person.dart';
 import '../providers/profile_providers.dart';
 
 /// 42 Profile. The fifth tab.
@@ -51,7 +52,10 @@ class MeScreen extends ConsumerWidget {
                     child: TitleBlock(
                       me.name,
                       titleStyle: AppText.title,
-                      lines: ['@${me.handle}, ${me.city}'],
+                      lines: [
+                        '@${me.handle}, ${me.city}',
+                        RatingTier.forRating(me.rating).label,
+                      ],
                     ),
                   ),
                   const SizedBox(width: 14),

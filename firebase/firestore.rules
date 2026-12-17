@@ -4,7 +4,8 @@ rules_version = '2';
 //
 // Product rules enforced here:
 //  - Only a signed-in player can read or write.
-//  - The rating and the win/loss record are written by Cloud Functions only.
+//  - A new player selects a starting rating. Match updates to the rating and
+//    the win/loss record are written by Cloud Functions only.
 //  - Private settings live in users/{uid}/private and only their owner reads
 //    them. Nothing private is on the public profile.
 //  - A result is entered for an accepted challenge and counts only after the
@@ -177,12 +178,12 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if signedIn();
 
-      // New profile: name, handle and city. Rating starts at 1200 with an
-      // empty record, and the client cannot choose other numbers.
+      // New players choose one starting rating and have an empty record.
       allow create: if isMe(uid)
         && keysOnly(['name', 'nameLower', 'handle', 'city', 'photoUrl',
                      'rating', 'wins', 'losses', 'createdAt'])
-        && incoming().rating == 1200
+        && incoming().rating is int
+        && incoming().rating in [200, 600, 900, 1200, 1600, 2000, 2400]
         && incoming().wins == 0
         && incoming().losses == 0
         && stampedNowIfSet('createdAt')

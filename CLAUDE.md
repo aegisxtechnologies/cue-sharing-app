@@ -69,7 +69,7 @@ Take exact values from the `:root` CSS variables in the prototype HTML. Known va
 
 1. No betting and no money. "Betting or gambling" exists only as a report reason.
 2. A result counts only after the other player confirms it. The rating changes only then. There is a dispute path.
-3. Rating is Elo-style: start 1200, K = 24. The rating is written by a Cloud Function, never by the app.
+3. Rating is Elo-style (K = 24). New players choose a starting rating of 200, 600, 900, 1200, 1600, 2000 or 2400 Elo after entering their profile details. After creation only the match confirmation Cloud Function changes it.
 4. Google sign-in only (changed from phone OTP by the owner). No email or password form. Never show a player's email or phone number to another user.
 5. Pakistan pros come from news reports. The UI says it is not an official PBSA ranking. Keep that text.
 6. All names, clubs and ratings in the sample data are invented. Keep them as sample data only.

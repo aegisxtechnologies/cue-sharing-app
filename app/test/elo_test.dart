@@ -2,7 +2,7 @@ import 'package:cueup/data/mock/elo.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('players start at 1200 and K is 24', () {
+  test('the sample player starts at 1200 and K is 24', () {
     expect(kStartRating, 1200);
     expect(kEloK, 24);
   });

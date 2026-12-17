@@ -36,6 +36,7 @@ import '../../features/profile/screens/privacy_screen.dart';
 import '../../features/profile/screens/settings_screen.dart';
 import '../../features/pros/screens/pro_detail_screen.dart';
 import '../../features/pros/screens/pros_screen.dart';
+import '../../features/start/screens/choose_starting_rating_screen.dart';
 import '../../features/start/screens/find_friends_screen.dart';
 import '../../features/start/screens/otp_error_screen.dart';
 import '../../features/start/screens/otp_screen.dart';
@@ -130,6 +131,10 @@ GoRouter buildRouter({String initialLocation = Routes.splash}) {
       GoRoute(
         path: Routes.profileSetup,
         builder: (context, state) => const ProfileSetupScreen(),
+      ),
+      GoRoute(
+        path: Routes.chooseStartingRating,
+        builder: (context, state) => const ChooseStartingRatingScreen(),
       ),
       GoRoute(
         path: Routes.pickClub,

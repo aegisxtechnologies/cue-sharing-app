@@ -47,6 +47,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
     if (hasProfile) {
       context.go(Routes.feed);
     } else {
+      ref.invalidate(registrationProvider);
       context.push(Routes.profileSetup);
     }
   }

@@ -192,16 +192,21 @@ void main() {
     await signIn(phoneA);
     expect(auth.isSignedIn, isTrue);
     uidA = fb.uid;
-    // Nothing yet: a blank profile at the starting rating.
+    // The missing-document placeholder is only used before profile setup.
     expect((await profile.me()).rating, 1200);
     final a = await profile.updateMe(
       name: 'Test Ali',
       handle: 'ali$run',
       city: 'Lahore',
+      startingRating: StartingRating.intermediate,
     );
     expect(a.name, 'Test Ali');
     expect(a.id, Person.meId);
-    expect(a.rating, 1200);
+    expect(a.rating, 600);
+    final edited = await profile.updateMe(
+      startingRating: StartingRating.shotmaker,
+    );
+    expect(edited.rating, 600);
 
     await signIn(phoneB);
     uidB = fb.uid;
@@ -209,6 +214,7 @@ void main() {
       name: 'Test Bob',
       handle: 'bob$run',
       city: 'Karachi',
+      startingRating: StartingRating.intermediate,
     );
     expect((await profile.me()).name, 'Test Bob');
   });
@@ -291,7 +297,7 @@ void main() {
       matchId = entered.id;
       expect(entered.status, MatchStatus.awaiting);
       // Entering a result does not move the rating.
-      expect((await profile.me()).rating, 1200);
+      expect((await profile.me()).rating, 600);
       expect(await play.challenges(), isEmpty);
 
       await signIn(phoneB);
@@ -299,19 +305,19 @@ void main() {
       expect(waiting.status, MatchStatus.toConfirm);
       expect(waiting.mine, 1);
       expect(waiting.theirs, 3);
-      expect((await profile.me()).rating, 1200);
+      expect((await profile.me()).rating, 600);
 
       final confirmed = await play.confirmResult(matchId);
       expect(confirmed.status, MatchStatus.confirmed);
       expect(confirmed.delta, -12);
-      expect((await profile.me()).rating, 1188);
+      expect((await profile.me()).rating, 588);
 
       await signIn(phoneA);
       final mine = (await play.matches()).single;
       expect(mine.isConfirmed, isTrue);
       expect(mine.won, isTrue);
       expect(mine.delta, 12);
-      expect((await profile.me()).rating, 1212);
+      expect((await profile.me()).rating, 612);
 
       await _eventually(
         () async => (await profile.notifications()).any(
@@ -346,7 +352,7 @@ void main() {
       (await play.matches()).firstWhere((x) => x.id == m.id).status,
       MatchStatus.disputed,
     );
-    expect((await profile.me()).rating, 1188);
+    expect((await profile.me()).rating, 588);
   });
 
   test('feed: post, shabash, comment, friend sees it, hide, report', () async {
@@ -407,10 +413,16 @@ void main() {
       name: 'Test Cara',
       handle: 'cara$run',
       city: 'Lahore',
+      startingRating: StartingRating.beginner,
     );
     await clubs.toggleJoin('c$run');
     await signIn('dan');
-    await profile.updateMe(name: 'Test Dan', handle: 'dan$run', city: 'Lahore');
+    await profile.updateMe(
+      name: 'Test Dan',
+      handle: 'dan$run',
+      city: 'Lahore',
+      startingRating: StartingRating.shotmaker,
+    );
 
     await signIn(phoneA);
     await _cool(uidA, 'post');

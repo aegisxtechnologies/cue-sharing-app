@@ -6,6 +6,7 @@ abstract final class Routes {
   static const otp = '/otp';
   static const otpError = '/otp-error';
   static const profileSetup = '/profile-setup';
+  static const chooseStartingRating = '/starting-rating';
   static const pickClub = '/pick-club';
   static const findFriends = '/find-friends';
 
