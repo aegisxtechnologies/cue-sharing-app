@@ -24,6 +24,7 @@ import 'package:cueup/data/models/challenge.dart';
 import 'package:cueup/data/models/match_record.dart';
 import 'package:cueup/data/models/person.dart';
 import 'package:cueup/data/models/post.dart';
+import 'package:cueup/data/repositories/feed_repository.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -355,6 +356,55 @@ void main() {
     expect(await pros.followedIds(), contains('p$run'));
     await pros.toggleFollow('p$run');
     expect(await pros.followedIds(), isNot(contains('p$run')));
+  });
+
+  test('My clubs posts reach club members, friends see them once', () async {
+    // Ali is already in the club from the test above. Cara joins it and Dan
+    // does not. Neither is Ali's friend; Bob is.
+    await signIn('cara');
+    await profile.updateMe(
+      name: 'Test Cara',
+      handle: 'cara$run',
+      city: 'Lahore',
+    );
+    await clubs.toggleJoin('c$run');
+    await signIn('dan');
+    await profile.updateMe(
+      name: 'Test Dan',
+      handle: 'dan$run',
+      city: 'Lahore',
+    );
+
+    await signIn(phoneA);
+    await feed.createPost(
+      kind: PostKind.text,
+      text: 'Club night $run',
+      audience: PostAudience.clubs,
+    );
+    await feed.createPost(kind: PostKind.text, text: 'Friends only $run');
+
+    Future<List<String>> texts() async => [
+      for (final p in await feed.posts()) p.text,
+    ];
+
+    await signIn('cara');
+    var seen = await texts();
+    expect(seen, contains('Club night $run'));
+    expect(seen, isNot(contains('Friends only $run')));
+
+    await signIn('dan');
+    seen = await texts();
+    expect(seen, isNot(contains('Club night $run')));
+    expect(seen, isNot(contains('Friends only $run')));
+
+    // A friend who shares no club sees the club post once.
+    await signIn(phoneB);
+    seen = await texts();
+    expect(seen.where((t) => t == 'Club night $run'), hasLength(1));
+    expect(seen, contains('Friends only $run'));
+
+    // The next test expects to start as Ali.
+    await signIn(phoneA);
   });
 
   test('settings, block and unblock', () async {

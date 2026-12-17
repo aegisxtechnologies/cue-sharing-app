@@ -16,6 +16,9 @@ class FirebaseFeedRepository implements FeedRepository {
   /// Firestore allows at most 30 values in a `whereIn`. Stay well under it.
   static const _whereInLimit = 10;
 
+  /// A "My clubs" post is copied to at most this many of the author's clubs.
+  static const _maxClubCopies = 3;
+
   CollectionReference<Json> get _posts => _fb.db.collection('posts');
 
   CollectionReference<Json> get _hidden => _fb.meDoc.collection('hidden');
@@ -31,6 +34,21 @@ class FirebaseFeedRepository implements FeedRepository {
       for (final d in received.docs)
         if (d.data()['status'] == 'accepted') d.data()['userA'] as String,
     };
+  }
+
+  /// Clubs the player belongs to, found through each club's member list.
+  Future<List<String>> _myClubIds() async {
+    final clubs = await _fb.db.collection('clubs').get();
+    final mine = await Future.wait(
+      clubs.docs.map((c) async {
+        final member = await c.reference
+            .collection('members')
+            .doc(_fb.uid)
+            .get();
+        return member.exists ? c.id : null;
+      }),
+    );
+    return [for (final id in mine) ?id];
   }
 
   Future<Post> _post(QueryDocumentSnapshot<Json> doc) async {
@@ -105,15 +123,41 @@ class FirebaseFeedRepository implements FeedRepository {
           .get();
       found.addAll(snap.docs);
     }
+    // Posts made for "My clubs" by players who are not friends. The query
+    // names the audience and the clubs so the rules can prove it is allowed.
+    final myClubs = await _myClubIds();
+    for (var i = 0; i < myClubs.length; i += _whereInLimit) {
+      final chunk = myClubs.skip(i).take(_whereInLimit).toList();
+      final snap = await _posts
+          .where('audience', isEqualTo: PostAudience.clubs.name)
+          .where('clubId', whereIn: chunk)
+          .orderBy('createdAt', descending: true)
+          .limit(_recent)
+          .get();
+      found.addAll(
+        snap.docs.where((d) => !blocked.contains(d.data()['authorId'])),
+      );
+    }
     found.sort((a, b) {
       final x = asDate(a.data()['createdAt']);
       final y = asDate(b.data()['createdAt']);
       if (x == null || y == null) return 0;
       return y.compareTo(x);
     });
-    final visible = found
-        .where((doc) => !hidden.contains(doc.id))
-        .take(_recent);
+    // A "My clubs" post is saved once per club. Show it once, and keep it
+    // hidden if any copy was hidden. A post seen twice (as a friend's post and
+    // as a club post) is also shown once.
+    String keyOf(QueryDocumentSnapshot<Json> doc) =>
+        (doc.data()['groupId'] as String?) ?? doc.id;
+    final hiddenGroups = {
+      for (final doc in found)
+        if (hidden.contains(doc.id)) keyOf(doc),
+    };
+    final seen = <String>{};
+    final visible = [
+      for (final doc in found)
+        if (!hiddenGroups.contains(keyOf(doc)) && seen.add(keyOf(doc))) doc,
+    ].take(_recent);
     return Future.wait(visible.map(_post));
   }
 
@@ -142,15 +186,37 @@ class FirebaseFeedRepository implements FeedRepository {
     required String text,
     int breakValue = 0,
     PostAudience audience = PostAudience.friends,
-  }) {
-    return _posts.add({
+  }) async {
+    Json body(PostAudience a) => {
       'authorId': _fb.uid,
       'kind': kind.name,
       'text': text,
       'breakValue': breakValue,
-      'audience': audience.name,
+      'audience': a.name,
       'createdAt': FieldValue.serverTimestamp(),
-    });
+    };
+
+    if (audience == PostAudience.clubs) {
+      // One copy per club (at most 3), so the rules and feed queries can
+      // check each club on its own. They share a groupId so the feed shows the
+      // post once.
+      final clubs = (await _myClubIds()).take(_maxClubCopies).toList();
+      if (clubs.isNotEmpty) {
+        final groupId = _posts.doc().id;
+        final batch = _fb.db.batch();
+        for (final clubId in clubs) {
+          batch.set(_posts.doc(), {
+            ...body(PostAudience.clubs),
+            'clubId': clubId,
+            'groupId': groupId,
+          });
+        }
+        await batch.commit();
+        return;
+      }
+      // Not in any club yet: the post goes to friends only.
+    }
+    await _posts.add(body(PostAudience.friends));
   }
 
   @override

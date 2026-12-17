@@ -37,6 +37,8 @@ Future<void> initFirebase() async {
     return;
   }
 
+  // The Android build skips the Google services plugin for emulator runs (see
+  // android/app/build.gradle.kts), so there is no default app to clash with.
   await Firebase.initializeApp(
     options: const FirebaseOptions(
       // Not a real key. It only has to look like one: the Android SDK

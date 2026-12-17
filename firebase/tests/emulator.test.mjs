@@ -190,6 +190,65 @@ test("a blocked player cannot reach the player who blocked them", async () => {
   await assertFails(leo.doc("users/kim/blocked/leo").get());
 });
 
+test("a My clubs post is seen by club members and friends, nobody else", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    // Nat and Oli are in club c1. Quin is Nat's friend only. Pat is a stranger.
+    await db.doc("clubs/c1/members/nat").set({ at: new Date() });
+    await db.doc("clubs/c1/members/oli").set({ at: new Date() });
+    await db.doc("friendships/nat_quin").set({ userA: "nat", userB: "quin", status: "accepted" });
+    const post = { authorId: "nat", text: "club night", createdAt: new Date() };
+    await db.doc("posts/cp1").set({ ...post, audience: "clubs", clubId: "c1", groupId: "g1" });
+    await db.doc("posts/fp1").set({ ...post, audience: "friends", clubId: "c1" });
+  });
+  const as = (uid) => env.authenticatedContext(uid).firestore();
+
+  await assertSucceeds(as("nat").doc("posts/cp1").get()); // author
+  await assertSucceeds(as("quin").doc("posts/cp1").get()); // friend
+  await assertSucceeds(as("oli").doc("posts/cp1").get()); // club member, not a friend
+  await assertFails(as("pat").doc("posts/cp1").get()); // stranger
+  // A friends-only post is not opened to the club just because it names one.
+  await assertFails(as("oli").doc("posts/fp1").get());
+
+  // The two feed queries the app runs.
+  await assertSucceeds(
+    as("oli")
+      .collection("posts")
+      .where("audience", "==", "clubs")
+      .where("clubId", "in", ["c1"])
+      .get(),
+  );
+  await assertFails(
+    as("pat")
+      .collection("posts")
+      .where("audience", "==", "clubs")
+      .where("clubId", "in", ["c1"])
+      .get(),
+  );
+  // Without naming the audience the query could return friends-only posts.
+  await assertFails(as("oli").collection("posts").where("clubId", "in", ["c1"]).get());
+  await assertSucceeds(
+    as("quin").collection("posts").where("authorId", "in", ["quin", "cue", "nat"]).get(),
+  );
+
+  // Members can comment and give Shabash. Strangers cannot.
+  await assertSucceeds(as("oli").collection("posts/cp1/comments").add({ byId: "oli", text: "nice" }));
+  await assertFails(as("pat").collection("posts/cp1/comments").add({ byId: "pat", text: "hi" }));
+  await assertSucceeds(as("oli").doc("posts/cp1/shabash/oli").set({ at: new Date() }));
+  await assertFails(as("pat").doc("posts/cp1/shabash/pat").set({ at: new Date() }));
+
+  // Posting: a club post must name a club the author is in, and cannot be moved later.
+  const nat = as("nat");
+  const mine = { authorId: "nat", text: "x", audience: "clubs" };
+  await assertSucceeds(nat.collection("posts").add({ ...mine, clubId: "c1" }));
+  await assertFails(nat.collection("posts").add({ ...mine, clubId: "c2" })); // not a member
+  await assertFails(nat.collection("posts").add(mine)); // no club named
+  await assertFails(nat.collection("posts").add({ ...mine, audience: "everyone" }));
+  await assertFails(nat.doc("posts/cp1").update({ audience: "friends" }));
+  await assertFails(nat.doc("posts/cp1").update({ clubId: "c2" }));
+  await assertSucceeds(nat.doc("posts/cp1").update({ text: "club night, edited" }));
+});
+
 // --- Cloud Functions (needs the functions emulator on :5001) ---------------
 
 const AUTH = "http://127.0.0.1:9099";

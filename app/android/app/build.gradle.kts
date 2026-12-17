@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -6,7 +8,19 @@ plugins {
 
 // google-services.json is created by the FlutterFire CLI and is not in git.
 // Without it the app still builds and runs on sample data or the emulators.
-if (file("google-services.json").exists()) {
+//
+// The plugin also makes Android create a default Firebase app for the real
+// project when the app starts. A run against the local emulators
+// (--dart-define=FIREBASE_EMULATOR_HOST=...) starts its own demo app instead,
+// and two default apps would clash, so skip the plugin for those runs.
+val flutterDartDefines: List<String> =
+    (project.findProperty("dart-defines") as String?)
+        ?.split(",")
+        ?.map { String(Base64.getDecoder().decode(it)) }
+        ?: emptyList()
+val emulatorRun = flutterDartDefines.any { it.startsWith("FIREBASE_EMULATOR_HOST=") }
+
+if (file("google-services.json").exists() && !emulatorRun) {
     apply(plugin = "com.google.gms.google-services")
 }
 

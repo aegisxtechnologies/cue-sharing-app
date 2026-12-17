@@ -56,6 +56,26 @@ service cloud.firestore {
             && !hasBlocked(request.auth.uid, author));
     }
 
+    function isClubMember(clubId) {
+      return exists(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid));
+    }
+
+    // Who can see a post. The author and the author's friends always can.
+    // A post made for "My clubs" is saved once per club with that club's id,
+    // and every member of that club can see it too. The club check does not
+    // look at blocks, because a query cannot prove a block check. The app
+    // hides posts from players you blocked.
+    //
+    // The club check comes first on purpose. A club feed query pins `audience`
+    // and `clubId` but not `authorId`, so reading `authorId` first would be an
+    // evaluation error that fails the whole query.
+    function canSeePost(post) {
+      return (post.get('audience', 'friends') == 'clubs'
+              && post.get('clubId', null) is string
+              && isClubMember(post.clubId))
+        || canSeeAuthor(post.authorId);
+    }
+
     // Players -------------------------------------------------------------
     match /users/{uid} {
       allow read: if signedIn();
@@ -154,29 +174,38 @@ service cloud.firestore {
 
     // Feed ----------------------------------------------------------------
     match /posts/{id} {
-      allow read: if signedIn() && canSeeAuthor(resource.data.authorId);
+      allow read: if signedIn() && canSeePost(resource.data);
+      // A "My clubs" post must name a club the author belongs to.
       allow create: if signedIn()
-        && request.resource.data.authorId == request.auth.uid;
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.get('audience', 'friends') in ['friends', 'clubs']
+        && (request.resource.data.get('audience', 'friends') != 'clubs'
+            || (request.resource.data.get('clubId', null) is string
+                && isClubMember(request.resource.data.clubId)));
       allow update: if signedIn()
         && resource.data.authorId == request.auth.uid
-        && unchanged('authorId');
+        && unchanged('authorId')
+        && request.resource.data.get('audience', 'friends')
+            == resource.data.get('audience', 'friends')
+        && request.resource.data.get('clubId', null)
+            == resource.data.get('clubId', null);
       allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
 
       match /comments/{commentId} {
         allow read: if signedIn()
-          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
+          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
         allow create: if signedIn()
           && request.resource.data.byId == request.auth.uid
-          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
+          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
         allow update: if false;
         allow delete: if signedIn() && resource.data.byId == request.auth.uid;
       }
 
       match /shabash/{uid} {
         allow read: if signedIn()
-          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
+          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
         allow create: if isMe(uid)
-          && canSeeAuthor(get(/databases/$(database)/documents/posts/$(id)).data.authorId);
+          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
         allow delete: if isMe(uid);
       }
     }
