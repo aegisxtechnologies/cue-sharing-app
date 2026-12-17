@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text.dart';
+import '../../../core/utils/links.dart';
 import '../../../core/widgets/brand_marks.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_toast.dart';
@@ -94,15 +95,8 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                           label: 'Continue with Google',
                           onPressed: _signIn,
                         ),
-                        const SizedBox(height: 14),
-                        const Center(
-                          child: Text(
-                            'By continuing you accept the Terms and Privacy '
-                            'Policy.',
-                            textAlign: TextAlign.center,
-                            style: AppText.caption,
-                          ),
-                        ),
+                        const SizedBox(height: 2),
+                        const _LegalLine(),
                       ],
                     ),
                   ),
@@ -111,6 +105,64 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "By continuing you accept the Terms and Privacy Policy." Both names open
+/// the hosted pages. Each link is a full 48 dp touch target.
+class _LegalLine extends StatelessWidget {
+  const _LegalLine();
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        const Text('By continuing you accept the ', style: AppText.caption),
+        _LegalLink(label: 'Terms', uri: Links.terms),
+        const Text(' and ', style: AppText.caption),
+        _LegalLink(label: 'Privacy Policy', uri: Links.privacy),
+        const Text('.', style: AppText.caption),
+      ],
+    );
+  }
+}
+
+class _LegalLink extends StatelessWidget {
+  const _LegalLink({required this.label, required this.uri});
+
+  final String label;
+  final Uri uri;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      link: true,
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => openLink(uri),
+        borderRadius: BorderRadius.circular(8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: AppText.caption.copyWith(
+                  color: AppColors.text,
+                  decoration: TextDecoration.underline,
+                  decorationColor: AppColors.text,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
