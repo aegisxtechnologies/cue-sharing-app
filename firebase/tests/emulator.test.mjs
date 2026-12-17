@@ -12,6 +12,11 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
+import firebase from "firebase/compat/app";
+import "firebase/compat/firestore";
+
+// The server's clock, the way the app stamps every document.
+const now = () => firebase.firestore.FieldValue.serverTimestamp();
 
 const PROJECT = "demo-cueup";
 const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
@@ -40,19 +45,85 @@ const profile = (overrides = {}) => ({
   ...overrides,
 });
 
-test("a new profile must start at 1200", async () => {
+test("a new profile must start at 1200 with an empty record", async () => {
   const db = env.authenticatedContext("ali").firestore();
   await assertFails(db.doc("users/ali").set(profile({ rating: 1800 })));
-  await assertSucceeds(db.doc("users/ali").set(profile()));
+  await assertFails(db.doc("users/ali").set(profile({ wins: 500 })));
+  await assertFails(db.doc("users/ali").set(profile({ isAdmin: true })));
+  await assertFails(db.doc("users/ali").set(profile({ name: "x".repeat(51), nameLower: "x".repeat(51) })));
+  await assertFails(
+    db.doc("users/ali").set(profile({ photoUrl: "https://tracker.example/pixel.png" })),
+  );
+  await assertSucceeds(db.doc("users/ali").set(profile({ createdAt: now() })));
 });
 
 test("a player cannot change their own rating", async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().doc("users/bob").set(profile({ name: "Bob" }));
+    await ctx.firestore().doc("users/bob").set(profile({ name: "Bob", nameLower: "bob", handle: "bob" }));
   });
   const db = env.authenticatedContext("bob").firestore();
+  // The lower-case copy used for search must match the name.
+  await assertFails(db.doc("users/bob").update({ name: "Bobby" }));
+  await assertSucceeds(db.doc("users/bob").update({ name: "Bobby", nameLower: "bobby" }));
   await assertFails(db.doc("users/bob").update({ rating: 2000 }));
+  await assertFails(db.doc("users/bob").update({ wins: 99 }));
+  await assertFails(db.doc("users/bob").update({ verified: true }));
   await assertSucceeds(db.doc("users/bob").update({ city: "Karachi" }));
+});
+
+test("nobody can make themselves someone's friend", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/vic").set(profile({ name: "Vic", nameLower: "vic", handle: "vic" }));
+  });
+  const eve = env.authenticatedContext("eve").firestore();
+  // Eve names herself on both sides of the eve_vic document, to accept it herself.
+  await assertFails(
+    eve.doc("friendships/eve_vic").set({ userA: "eve", userB: "eve", status: "pending" }),
+  );
+  // A request under someone else's pair id.
+  await assertFails(
+    eve.doc("friendships/abc_vic").set({ userA: "eve", userB: "vic", status: "pending" }),
+  );
+  // Straight to accepted.
+  await assertFails(
+    eve.doc("friendships/eve_vic").set({ userA: "eve", userB: "vic", status: "accepted" }),
+  );
+  // A normal request works, but only Vic can accept it.
+  await assertSucceeds(
+    eve.doc("friendships/eve_vic").set({ userA: "eve", userB: "vic", status: "pending", createdAt: now() }),
+  );
+  await assertFails(eve.doc("friendships/eve_vic").update({ status: "accepted" }));
+  const vic = env.authenticatedContext("vic").firestore();
+  await assertFails(vic.doc("friendships/eve_vic").update({ status: "accepted", userA: "zed" }));
+  await assertSucceeds(vic.doc("friendships/eve_vic").update({ status: "accepted" }));
+});
+
+test("strangers cannot challenge a player who takes challenges from friends only", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("users/sam/private/settings").set({ challengeAudience: "friends" });
+    await db.doc("users/tia/private/settings").set({ challengeAudience: "anyone" });
+  });
+  const rob = env.authenticatedContext("rob").firestore();
+  const challenge = (to) => ({
+    fromId: "rob",
+    toId: to,
+    format: "15 reds",
+    frames: 3,
+    clubId: "1",
+    when: "Tonight",
+    message: "",
+    status: "pending",
+    createdAt: now(),
+  });
+  await assertFails(rob.collection("challenges").add(challenge("sam")));
+  await assertFails(rob.collection("challenges").add(challenge("nobody-set-anything")));
+  await assertSucceeds(rob.collection("challenges").add(challenge("tia")));
+  // The format ends up in a notification, so it must be one the app offers.
+  await assertFails(
+    rob.collection("challenges").add({ ...challenge("tia"), format: "15 reds. Send money to 0300" }),
+  );
+  await assertFails(rob.collection("challenges").add({ ...challenge("rob") }));
 });
 
 test("nobody can read another player's private data", async () => {
@@ -74,24 +145,65 @@ test("signed-out visitors can read nothing", async () => {
   await assertFails(env.unauthenticatedContext().firestore().doc("users/ali").get());
 });
 
+const challengeFor = (status) => ({
+  fromId: "bob",
+  toId: "ali",
+  format: "15 reds",
+  frames: 3,
+  clubId: "1",
+  when: "Tonight",
+  message: "",
+  status,
+});
+
 test("a match can be entered but never confirmed by a client", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("challenges/m1").set(challengeFor("accepted"));
+    await db.doc("challenges/m2").set(challengeFor("accepted"));
+    await db.doc("challenges/m3").set(challengeFor("pending"));
+  });
   const ali = env.authenticatedContext("ali").firestore();
-  const match = {
+  const match = () => ({
     playerA: "ali",
     playerB: "bob",
     framesA: 3,
     framesB: 1,
+    highBreak: 40,
+    format: "15 reds",
+    frames: 3,
+    clubId: "1",
     enteredBy: "ali",
     status: "awaitingConfirm",
-  };
-  await assertSucceeds(ali.doc("matches/m1").set(match));
+    playedAt: now(),
+  });
+  // Not for a challenge that was never accepted, or that does not exist.
+  await assertFails(ali.doc("matches/m3").set(match()));
+  await assertFails(ali.doc("matches/nochallenge").set(match()));
+  // Not against someone else, not a draw, not with a preset rating change.
+  await assertFails(ali.doc("matches/m1").set({ ...match(), playerB: "zed" }));
+  await assertFails(ali.doc("matches/m1").set({ ...match(), framesB: 3 }));
+  await assertFails(ali.doc("matches/m1").set({ ...match(), ratingDeltaA: 400 }));
+  await assertSucceeds(ali.doc("matches/m1").set(match()));
   // Not even the opponent can flip it from the app. A function does that.
   await assertFails(ali.doc("matches/m1").update({ status: "confirmed" }));
   await assertFails(
     env.authenticatedContext("bob").firestore().doc("matches/m1").update({ status: "confirmed" }),
   );
   // Cannot enter an already-confirmed result either.
-  await assertFails(ali.doc("matches/m2").set({ ...match, status: "confirmed" }));
+  await assertFails(ali.doc("matches/m2").set({ ...match(), status: "confirmed" }));
+
+  // Challenge moves: only Ali (challenged) accepts, Bob cannot accept his own.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("challenges/c9").set(challengeFor("pending"));
+  });
+  const bob = env.authenticatedContext("bob").firestore();
+  await assertFails(bob.doc("challenges/c9").update({ status: "accepted" }));
+  await assertFails(ali.doc("challenges/c9").update({ status: "accepted", toId: "zed" }));
+  await assertSucceeds(ali.doc("challenges/c9").update({ status: "accepted" }));
+  // Marked played only once a result exists.
+  await assertFails(ali.doc("challenges/c9").update({ status: "played" }));
+  await assertSucceeds(ali.doc("challenges/m1").update({ status: "played" }));
 });
 
 test("only the two players can read a match", async () => {
@@ -102,7 +214,10 @@ test("only the two players can read a match", async () => {
 test("a report can name betting but cannot be read back", async () => {
   const db = env.authenticatedContext("ali").firestore();
   await assertSucceeds(
-    db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "betting" }),
+    db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "betting", createdAt: now() }),
+  );
+  await assertFails(
+    db.collection("reports").add({ reporterId: "ali", targetId: "x".repeat(200), reason: "spam" }),
   );
   await assertFails(
     db.collection("reports").add({ reporterId: "ali", targetId: "x", reason: "gift" }),
@@ -139,9 +254,49 @@ test("posts are visible to the author, friends and CueUp only", async () => {
 
   // A stranger cannot comment or give Shabash.
   const ivy = env.authenticatedContext("ivy").firestore();
-  await assertFails(ivy.collection("posts/p1/comments").add({ byId: "ivy", text: "hey" }));
+  await assertFails(
+    ivy.collection("posts/p1/comments").add({ byId: "ivy", text: "hey", createdAt: now() }),
+  );
   await assertFails(ivy.doc("posts/p1/shabash/ivy").set({ at: new Date() }));
-  await assertSucceeds(gus.collection("posts/p1/comments").add({ byId: "gus", text: "hey" }));
+  await assertSucceeds(
+    gus.collection("posts/p1/comments").add({ byId: "gus", text: "hey", createdAt: now() }),
+  );
+  // The post's author can remove someone else's comment on their post.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("posts/p1/comments/c2").set({ byId: "gus", text: "rude" });
+  });
+  await assertFails(ivy.doc("posts/p1/comments/c2").delete());
+  await assertSucceeds(env.authenticatedContext("fay").firestore().doc("posts/p1/comments/c2").delete());
+});
+
+test("posts carry only real results and the server's time", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("matches/won").set({
+      playerA: "uma", playerB: "val", framesA: 3, framesB: 1, highBreak: 52,
+      format: "15 reds", frames: 3, clubId: "1", enteredBy: "uma", status: "confirmed",
+    });
+    await db.doc("matches/waiting").set({
+      playerA: "uma", playerB: "val", framesA: 3, framesB: 0, highBreak: 0,
+      format: "15 reds", frames: 3, clubId: "1", enteredBy: "uma", status: "awaitingConfirm",
+    });
+  });
+  const uma = env.authenticatedContext("uma").firestore();
+  const result = (overrides = {}) => ({
+    authorId: "uma", kind: "result", text: "", opponentId: "val",
+    scoreMine: 3, scoreTheirs: 1, format: "15 reds", highBreak: 52, clubId: "1",
+    matchId: "won", audience: "friends", createdAt: now(), ...overrides,
+  });
+  await assertSucceeds(uma.collection("posts").add(result()));
+  await assertFails(uma.collection("posts").add(result({ scoreMine: 9 }))); // made-up score
+  await assertFails(uma.collection("posts").add(result({ matchId: "waiting", scoreTheirs: 0, highBreak: 0 }))); // not confirmed
+  await assertFails(env.authenticatedContext("wes").firestore().collection("posts").add(result({ authorId: "wes" })));
+
+  const text = { authorId: "uma", kind: "text", text: "hi", audience: "friends" };
+  await assertFails(uma.collection("posts").add({ ...text, createdAt: new Date(2099, 0, 1) })); // pinned to the top
+  await assertFails(uma.collection("posts").add({ ...text, createdAt: now(), likes: 9999 }));
+  await assertFails(uma.collection("posts").add({ ...text, createdAt: now(), text: "x".repeat(2001) }));
+  await assertSucceeds(uma.collection("posts").add({ ...text, createdAt: now() }));
 });
 
 test("a blocked player cannot reach the player who blocked them", async () => {
@@ -158,13 +313,31 @@ test("a blocked player cannot reach the player who blocked them", async () => {
   const mia = env.authenticatedContext("mia").firestore();
   const kim = env.authenticatedContext("kim").firestore();
 
+  const challenge = (from, to) => ({
+    fromId: from,
+    toId: to,
+    format: "15 reds",
+    frames: 3,
+    clubId: "1",
+    when: "Tonight",
+    message: "",
+    status: "pending",
+    createdAt: now(),
+  });
+
   // Leo cannot ask Kim for friendship, challenge her or enter a result with her.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/kim").set(profile({ name: "Kim", nameLower: "kim", handle: "kim" }));
+    // An old request doc gone, so Leo could try again.
+    await ctx.firestore().doc("friendships/kim_leo").delete();
+  });
   await assertFails(
-    leo.doc("friendships/kim_leo2").set({ userA: "leo", userB: "kim", status: "pending" }),
+    leo.doc("friendships/kim_leo").set({ userA: "leo", userB: "kim", status: "pending" }),
   );
-  await assertFails(
-    leo.collection("challenges").add({ fromId: "leo", toId: "kim", status: "pending" }),
-  );
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("friendships/kim_leo").set({ userA: "kim", userB: "leo", status: "accepted" });
+  });
+  await assertFails(leo.collection("challenges").add(challenge("leo", "kim")));
   await assertFails(
     leo.doc("matches/blocked1").set({
       playerA: "leo",
@@ -180,13 +353,9 @@ test("a blocked player cannot reach the player who blocked them", async () => {
 
   // Everyone else is unaffected.
   await assertSucceeds(mia.doc("posts/kp").get());
-  await assertSucceeds(
-    mia.collection("challenges").add({ fromId: "mia", toId: "kim", status: "pending" }),
-  );
+  await assertSucceeds(mia.collection("challenges").add(challenge("mia", "kim")));
   // The blocker can still contact the player they blocked, and the list stays private.
-  await assertSucceeds(
-    kim.collection("challenges").add({ fromId: "kim", toId: "leo", status: "pending" }),
-  );
+  await assertSucceeds(kim.collection("challenges").add(challenge("kim", "leo")));
   await assertFails(leo.doc("users/kim/blocked/leo").get());
 });
 
@@ -232,14 +401,18 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
   );
 
   // Members can comment and give Shabash. Strangers cannot.
-  await assertSucceeds(as("oli").collection("posts/cp1/comments").add({ byId: "oli", text: "nice" }));
-  await assertFails(as("pat").collection("posts/cp1/comments").add({ byId: "pat", text: "hi" }));
+  await assertSucceeds(
+    as("oli").collection("posts/cp1/comments").add({ byId: "oli", text: "nice", createdAt: now() }),
+  );
+  await assertFails(
+    as("pat").collection("posts/cp1/comments").add({ byId: "pat", text: "hi", createdAt: now() }),
+  );
   await assertSucceeds(as("oli").doc("posts/cp1/shabash/oli").set({ at: new Date() }));
   await assertFails(as("pat").doc("posts/cp1/shabash/pat").set({ at: new Date() }));
 
   // Posting: a club post must name a club the author is in, and cannot be moved later.
   const nat = as("nat");
-  const mine = { authorId: "nat", text: "x", audience: "clubs" };
+  const mine = { authorId: "nat", kind: "text", text: "x", audience: "clubs", createdAt: now() };
   await assertSucceeds(nat.collection("posts").add({ ...mine, clubId: "c1" }));
   await assertFails(nat.collection("posts").add({ ...mine, clubId: "c2" })); // not a member
   await assertFails(nat.collection("posts").add(mine)); // no club named
@@ -247,6 +420,15 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
   await assertFails(nat.doc("posts/cp1").update({ audience: "friends" }));
   await assertFails(nat.doc("posts/cp1").update({ clubId: "c2" }));
   await assertSucceeds(nat.doc("posts/cp1").update({ text: "club night, edited" }));
+  await assertFails(nat.doc("posts/cp1").update({ kind: "result" }));
+
+  // Joining needs a real club.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("clubs/c1").set({ name: "Club 1" });
+  });
+  await assertSucceeds(as("pat").doc("clubs/c1/members/pat").set({ at: new Date() }));
+  await assertFails(as("pat").doc("clubs/fake/members/pat").set({ at: new Date() }));
+  await assertFails(as("pat").doc("clubs/c1/members/oli").set({ at: new Date() }));
 });
 
 // --- Cloud Functions (needs the functions emulator on :5001) ---------------

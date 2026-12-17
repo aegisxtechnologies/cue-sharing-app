@@ -33,14 +33,16 @@ class MatchDetailScreen extends ConsumerWidget {
         return ScreenScaffold(
           title: 'Match',
           footer: [
-            CueButton(
-              label: 'Share to feed',
-              kind: CueButtonKind.outline,
-              onPressed: () async {
-                await ref.read(playActionsProvider).shareResult(m.id);
-                showCueToast('Shared to your feed');
-              },
-            ),
+            // Only a confirmed result counts, so only that one can be shared.
+            if (m.isConfirmed)
+              CueButton(
+                label: 'Share to feed',
+                kind: CueButtonKind.outline,
+                onPressed: () async {
+                  await ref.read(playActionsProvider).shareResult(m.id);
+                  showCueToast('Shared to your feed');
+                },
+              ),
             CueButton(
               label: 'Challenge again',
               onPressed: () {

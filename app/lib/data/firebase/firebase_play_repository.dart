@@ -165,7 +165,10 @@ class FirebasePlayRepository implements PlayRepository {
     final opponent =
         (c['fromId'] == _fb.uid ? c['toId'] : c['fromId']) as String;
 
-    final ref = await _matches.add({
+    // The result uses the challenge's id: one result per challenge, and the
+    // rules check it against that accepted challenge.
+    final ref = _matches.doc(challengeId);
+    await ref.set({
       'playerA': _fb.uid,
       'playerB': opponent,
       'framesA': mine,

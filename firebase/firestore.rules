@@ -4,13 +4,19 @@ rules_version = '2';
 //
 // Product rules enforced here:
 //  - Only a signed-in player can read or write.
-//  - The rating is written by Cloud Functions only. A client can never set it.
-//  - A phone number lives in users/{uid}/private/contact and only its owner
-//    can read it. It is never on the public profile.
-//  - A match is created by one player and counts only after the other player
-//    confirms it (the confirm step and the rating change run in a function).
+//  - The rating and the win/loss record are written by Cloud Functions only.
+//  - Private settings live in users/{uid}/private and only their owner reads
+//    them. Nothing private is on the public profile.
+//  - A result is entered for an accepted challenge and counts only after the
+//    other player confirms it (the confirm step and the rating change run in a
+//    function).
+//  - Every document a player writes has a fixed list of fields, checked types
+//    and size limits, so nobody can add fields the app does not expect or fill
+//    the database with junk.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Helpers ---------------------------------------------------------------
 
     function signedIn() {
       return request.auth != null;
@@ -20,8 +26,35 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
-    function unchanged(field) {
-      return request.resource.data[field] == resource.data[field];
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function keysOnly(keys) {
+      return incoming().keys().hasOnly(keys);
+    }
+
+    // An update may change only these fields.
+    function changesOnly(keys) {
+      return incoming().diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function text(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    function whole(value, min, max) {
+      return value is int && value >= min && value <= max;
+    }
+
+    // Timestamps come from the server (FieldValue.serverTimestamp()), so a
+    // player cannot backdate a post or pin it to the top of the feed.
+    function stampedNow(field) {
+      return incoming()[field] == request.time;
+    }
+
+    function stampedNowIfSet(field) {
+      return !(field in incoming()) || stampedNow(field);
     }
 
     // One friendship document per pair, named after the two uids in order.
@@ -43,6 +76,14 @@ service cloud.firestore {
     // True when `other` has blocked the signed-in player.
     function blockedBy(other) {
       return hasBlocked(other, request.auth.uid);
+    }
+
+    // "Who can challenge you" in Settings > Privacy. Friends by default.
+    function acceptsChallengeFrom(to) {
+      let settings = /databases/$(database)/documents/users/$(to)/private/settings;
+      return isFriendWith(to)
+        || (exists(settings)
+            && get(settings).data.get('challengeAudience', 'friends') == 'anyone');
     }
 
     // A post is visible to its author, the author's friends, and everyone for
@@ -77,44 +118,75 @@ service cloud.firestore {
     }
 
     // Players -------------------------------------------------------------
+
+    // Profile photos may only point at Firebase Storage, so a profile cannot
+    // load a tracking image from someone else's server.
+    function validProfile(p) {
+      return text(p.name, 1, 50)
+        && p.nameLower == p.name.lower()
+        && text(p.handle, 1, 30)
+        && p.handle == p.handle.lower()
+        && text(p.city, 0, 40)
+        && (!('photoUrl' in p)
+            || (text(p.photoUrl, 1, 500)
+                && p.photoUrl.matches('https://firebasestorage[.]googleapis[.]com/.*')));
+    }
+
     match /users/{uid} {
       allow read: if signedIn();
 
-      // New profile: the player picks name, handle, city. Rating starts at
-      // 1200 and the client cannot choose another number.
+      // New profile: name, handle and city. Rating starts at 1200 with an
+      // empty record, and the client cannot choose other numbers.
       allow create: if isMe(uid)
-        && request.resource.data.rating == 1200
-        && request.resource.data.keys().hasOnly(
-          ['name', 'nameLower', 'handle', 'city', 'photoUrl', 'rating',
-           'wins', 'losses', 'createdAt']);
+        && keysOnly(['name', 'nameLower', 'handle', 'city', 'photoUrl',
+                     'rating', 'wins', 'losses', 'createdAt'])
+        && incoming().rating == 1200
+        && incoming().wins == 0
+        && incoming().losses == 0
+        && stampedNowIfSet('createdAt')
+        && validProfile(incoming());
 
-      // Profile edits may not touch the rating or the record.
+      // Profile edits touch the profile fields only. The rating and the
+      // record belong to the confirmMatch function.
       allow update: if isMe(uid)
-        && unchanged('rating')
-        && unchanged('wins')
-        && unchanged('losses');
+        && changesOnly(['name', 'nameLower', 'handle', 'city', 'photoUrl'])
+        && validProfile(incoming());
 
       allow delete: if false; // account deletion runs in a function
 
-      match /private/{doc} {
-        allow read, write: if isMe(uid);
+      match /private/{docId} {
+        allow read: if isMe(uid);
+        allow create, update: if isMe(uid)
+          && docId == 'settings'
+          && keysOnly(['notifications', 'challengeAudience', 'followedPros'])
+          && (!('notifications' in incoming()) || incoming().notifications is map)
+          && (!('challengeAudience' in incoming())
+              || incoming().challengeAudience in ['friends', 'anyone'])
+          && (!('followedPros' in incoming())
+              || (incoming().followedPros is list
+                  && incoming().followedPros.size() <= 100));
+        allow delete: if false;
       }
 
       match /notifications/{id} {
         allow read: if isMe(uid);
         allow update: if isMe(uid)
-          && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['read']);
+          && changesOnly(['read'])
+          && incoming().read == true;
         allow create, delete: if false; // written by functions
       }
 
       match /blocked/{otherUid} {
-        allow read, write: if isMe(uid);
+        allow read, delete: if isMe(uid);
+        allow create, update: if isMe(uid)
+          && otherUid != uid
+          && keysOnly(['at']);
       }
 
       // Posts this player chose to hide from their own feed.
       match /hidden/{postId} {
-        allow read, write: if isMe(uid);
+        allow read, delete: if isMe(uid);
+        allow create, update: if isMe(uid) && keysOnly(['at']);
       }
     }
 
@@ -122,90 +194,188 @@ service cloud.firestore {
       allow read: if signedIn()
         && (resource.data.userA == request.auth.uid
             || resource.data.userB == request.auth.uid);
-      // A player who blocked you cannot be sent a friend request.
+      // A request is sent by userA to userB, and its id must be the pair id.
+      // Without that check a player could create the document for "me and
+      // anyone", name themselves on both sides and accept it themselves.
+      // A player who blocked you cannot be sent a request.
       allow create: if signedIn()
-        && request.resource.data.userA == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && !blockedBy(request.resource.data.userB);
+        && keysOnly(['userA', 'userB', 'status', 'createdAt'])
+        && incoming().userA == request.auth.uid
+        && incoming().userB is string
+        && incoming().userB != request.auth.uid
+        && id == pairId(incoming().userA, incoming().userB)
+        && incoming().status == 'pending'
+        && stampedNowIfSet('createdAt')
+        && exists(/databases/$(database)/documents/users/$(incoming().userB))
+        && !blockedBy(incoming().userB);
+      // Only the player who received the request accepts it, and only the
+      // status changes.
       allow update: if signedIn()
         && resource.data.userB == request.auth.uid
-        && request.resource.data.status == 'accepted';
+        && resource.data.status == 'pending'
+        && incoming().status == 'accepted'
+        && changesOnly(['status']);
       allow delete: if signedIn()
         && (resource.data.userA == request.auth.uid
             || resource.data.userB == request.auth.uid);
     }
 
     // Challenges and matches ---------------------------------------------
+
+    function isPlayerIn(c) {
+      return request.auth.uid == c.fromId || request.auth.uid == c.toId;
+    }
+
+    // Pending: the challenged player accepts or declines, the challenger
+    // cancels. Accepted: either player cancels, or marks it played once the
+    // result is entered.
+    function validChallengeMove(id) {
+      let before = resource.data.status;
+      let after = incoming().status;
+      let me = request.auth.uid;
+      return (before == 'pending' && me == resource.data.toId
+              && after in ['accepted', 'declined'])
+        || (before == 'pending' && me == resource.data.fromId
+            && after == 'cancelled')
+        || (before == 'accepted' && after == 'cancelled')
+        || (before == 'accepted' && after == 'played'
+            && exists(/databases/$(database)/documents/matches/$(id)));
+    }
+
     match /challenges/{id} {
-      allow read: if signedIn()
-        && (resource.data.fromId == request.auth.uid
-            || resource.data.toId == request.auth.uid);
-      // A player who blocked you cannot be challenged.
+      allow read: if signedIn() && isPlayerIn(resource.data);
+      // A player who blocked you cannot be challenged, and a player who
+      // accepts challenges from friends only cannot be challenged by
+      // strangers.
       allow create: if signedIn()
-        && request.resource.data.fromId == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && !blockedBy(request.resource.data.toId);
-      // Accept, decline or cancel. Only the two players can change it.
+        && keysOnly(['fromId', 'toId', 'format', 'frames', 'clubId', 'when',
+                     'message', 'status', 'createdAt'])
+        && incoming().fromId == request.auth.uid
+        && incoming().toId is string
+        && incoming().toId != request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().format in ['15 reds', '10 reds', '6 reds']
+        && incoming().frames in [1, 3, 5]
+        && text(incoming().clubId, 0, 64)
+        && text(incoming().when, 0, 40)
+        && text(incoming().message, 0, 500)
+        && stampedNow('createdAt')
+        && !blockedBy(incoming().toId)
+        && acceptsChallengeFrom(incoming().toId);
       allow update: if signedIn()
-        && (resource.data.fromId == request.auth.uid
-            || resource.data.toId == request.auth.uid)
-        && unchanged('fromId')
-        && unchanged('toId');
+        && isPlayerIn(resource.data)
+        && changesOnly(['status'])
+        && validChallengeMove(id);
       allow delete: if false;
+    }
+
+    // A result belongs to one accepted challenge and uses the challenge's id,
+    // so there is one result per challenge and only its two players can
+    // enter it. It stays 'awaitingConfirm' until the other player confirms.
+    function validResult(id) {
+      let c = get(/databases/$(database)/documents/challenges/$(id)).data;
+      let m = incoming();
+      return c.status == 'accepted'
+        && ((m.playerA == c.fromId && m.playerB == c.toId)
+            || (m.playerA == c.toId && m.playerB == c.fromId))
+        && m.format == c.format
+        && m.frames == c.frames
+        && m.clubId == c.clubId;
     }
 
     match /matches/{id} {
       allow read: if signedIn()
         && (resource.data.playerA == request.auth.uid
             || resource.data.playerB == request.auth.uid);
-      // The player who plays first enters the result. It stays
-      // 'awaitingConfirm' until the other player confirms.
       allow create: if signedIn()
-        && request.resource.data.enteredBy == request.auth.uid
-        && request.auth.uid in [request.resource.data.playerA,
-                                request.resource.data.playerB]
-        && request.resource.data.status == 'awaitingConfirm'
-        && !blockedBy(request.resource.data.playerA)
-        && !blockedBy(request.resource.data.playerB);
+        && keysOnly(['playerA', 'playerB', 'framesA', 'framesB', 'highBreak',
+                     'format', 'frames', 'clubId', 'enteredBy', 'status',
+                     'playedAt'])
+        && incoming().enteredBy == request.auth.uid
+        && request.auth.uid in [incoming().playerA, incoming().playerB]
+        && incoming().status == 'awaitingConfirm'
+        && whole(incoming().framesA, 0, 99)
+        && whole(incoming().framesB, 0, 99)
+        && incoming().framesA != incoming().framesB
+        && whole(incoming().highBreak, 0, 155)
+        && stampedNow('playedAt')
+        && validResult(id)
+        && !blockedBy(incoming().playerA)
+        && !blockedBy(incoming().playerB);
       // Confirm and dispute go through callable functions, so the client
       // cannot flip a match to 'confirmed'.
       allow update, delete: if false;
     }
 
     // Feed ----------------------------------------------------------------
+
+    // A shared result must copy a confirmed match the author played in, so
+    // nobody can post a score that never happened or never counted.
+    function validResultPost(p) {
+      let m = get(/databases/$(database)/documents/matches/$(p.matchId)).data;
+      let iAmA = m.playerA == request.auth.uid;
+      return m.status == 'confirmed'
+        && (iAmA || m.playerB == request.auth.uid)
+        && p.opponentId == (iAmA ? m.playerB : m.playerA)
+        && p.scoreMine == (iAmA ? m.framesA : m.framesB)
+        && p.scoreTheirs == (iAmA ? m.framesB : m.framesA)
+        && p.format == m.format
+        && p.highBreak == m.get('highBreak', 0);
+    }
+
+    function validPost(p) {
+      return p.authorId == request.auth.uid
+        && p.kind in ['text', 'breakScore', 'result']
+        && text(p.text, 0, 2000)
+        && stampedNow('createdAt')
+        && p.get('audience', 'friends') in ['friends', 'clubs']
+        && (!('breakValue' in p) || whole(p.breakValue, 0, 155))
+        && (!('groupId' in p) || text(p.groupId, 1, 64))
+        && (!('clubId' in p) || text(p.clubId, 0, 64))
+        // A "My clubs" post must name a club the author belongs to.
+        && (p.get('audience', 'friends') != 'clubs'
+            || (p.get('clubId', null) is string && isClubMember(p.clubId)))
+        && (p.kind != 'result' || (p.matchId is string && validResultPost(p)));
+    }
+
     match /posts/{id} {
       allow read: if signedIn() && canSeePost(resource.data);
-      // A "My clubs" post must name a club the author belongs to.
       allow create: if signedIn()
-        && request.resource.data.authorId == request.auth.uid
-        && request.resource.data.get('audience', 'friends') in ['friends', 'clubs']
-        && (request.resource.data.get('audience', 'friends') != 'clubs'
-            || (request.resource.data.get('clubId', null) is string
-                && isClubMember(request.resource.data.clubId)));
+        && keysOnly(['authorId', 'kind', 'text', 'breakValue', 'audience',
+                     'clubId', 'groupId', 'createdAt', 'opponentId',
+                     'scoreMine', 'scoreTheirs', 'format', 'highBreak',
+                     'matchId'])
+        && validPost(incoming());
+      // Only the text of your own post can change.
       allow update: if signedIn()
         && resource.data.authorId == request.auth.uid
-        && unchanged('authorId')
-        && request.resource.data.get('audience', 'friends')
-            == resource.data.get('audience', 'friends')
-        && request.resource.data.get('clubId', null)
-            == resource.data.get('clubId', null);
+        && changesOnly(['text'])
+        && text(incoming().text, 0, 2000);
       allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
 
+      function post() {
+        return get(/databases/$(database)/documents/posts/$(id)).data;
+      }
+
       match /comments/{commentId} {
-        allow read: if signedIn()
-          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
+        allow read: if signedIn() && canSeePost(post());
         allow create: if signedIn()
-          && request.resource.data.byId == request.auth.uid
-          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
+          && keysOnly(['byId', 'text', 'createdAt'])
+          && incoming().byId == request.auth.uid
+          && text(incoming().text, 1, 1000)
+          && stampedNow('createdAt')
+          && canSeePost(post());
         allow update: if false;
-        allow delete: if signedIn() && resource.data.byId == request.auth.uid;
+        // The commenter, or the author of the post, can remove a comment.
+        allow delete: if signedIn()
+          && (resource.data.byId == request.auth.uid
+              || post().authorId == request.auth.uid);
       }
 
       match /shabash/{uid} {
-        allow read: if signedIn()
-          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
-        allow create: if isMe(uid)
-          && canSeePost(get(/databases/$(database)/documents/posts/$(id)).data);
+        allow read: if signedIn() && canSeePost(post());
+        allow create: if isMe(uid) && keysOnly(['at']) && canSeePost(post());
+        allow update: if false;
         allow delete: if isMe(uid);
       }
     }
@@ -213,9 +383,11 @@ service cloud.firestore {
     // Reports are write-only for players. Staff read them in the console.
     match /reports/{id} {
       allow create: if signedIn()
-        && request.resource.data.reporterId == request.auth.uid
-        && request.resource.data.reason in
-          ['spam', 'abuse', 'fakeScore', 'betting', 'other'];
+        && keysOnly(['reporterId', 'targetId', 'reason', 'createdAt'])
+        && incoming().reporterId == request.auth.uid
+        && text(incoming().targetId, 1, 128)
+        && incoming().reason in ['spam', 'abuse', 'fakeScore', 'betting', 'other']
+        && stampedNowIfSet('createdAt');
       allow read, update, delete: if false;
     }
 
@@ -224,16 +396,26 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if false; // curated by staff for now
 
-      // A player joins or leaves for themselves only.
+      // A player joins or leaves a real club, for themselves only.
       match /members/{uid} {
         allow read: if signedIn();
-        allow write: if isMe(uid);
+        allow create: if isMe(uid)
+          && keysOnly(['at'])
+          && exists(/databases/$(database)/documents/clubs/$(id));
+        allow update: if false;
+        allow delete: if isMe(uid);
       }
     }
 
     match /clubSuggestions/{id} {
       allow create: if signedIn()
-        && request.resource.data.suggestedBy == request.auth.uid;
+        && keysOnly(['suggestedBy', 'name', 'area', 'city', 'ownerPhone', 'createdAt'])
+        && incoming().suggestedBy == request.auth.uid
+        && text(incoming().name, 1, 80)
+        && text(incoming().area, 0, 80)
+        && text(incoming().city, 0, 40)
+        && text(incoming().ownerPhone, 0, 20)
+        && stampedNowIfSet('createdAt');
       allow read, update, delete: if false;
     }
 

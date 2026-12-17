@@ -293,6 +293,10 @@ void main() {
     final c = await play.createChallenge(
       ChallengeDraft(opponentId: uidB, clubId: 'c$run'),
     );
+    // A result needs an accepted challenge.
+    await signIn(phoneB);
+    await play.acceptChallenge(c.id);
+    await signIn(phoneA);
     final m = await play.submitResult(
       challengeId: c.id,
       mine: 2,
@@ -369,11 +373,7 @@ void main() {
     );
     await clubs.toggleJoin('c$run');
     await signIn('dan');
-    await profile.updateMe(
-      name: 'Test Dan',
-      handle: 'dan$run',
-      city: 'Lahore',
-    );
+    await profile.updateMe(name: 'Test Dan', handle: 'dan$run', city: 'Lahore');
 
     await signIn(phoneA);
     await feed.createPost(
