@@ -68,7 +68,9 @@ class FindFriendsScreen extends ConsumerWidget {
                 Expanded(
                   child: TitleBlock(
                     'Find friends in your contacts',
-                    lines: ['We only match phone numbers. Nothing is shared.'],
+                    lines: [
+                      'We only match contacts who already use CueUp. Nothing is shared.',
+                    ],
                   ),
                 ),
                 Icon(CueIcons.chevron, size: 18, color: AppColors.muted),

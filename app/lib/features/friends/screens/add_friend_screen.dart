@@ -32,7 +32,7 @@ class AddFriendScreen extends ConsumerWidget {
       children: [
         CueTextField(
           icon: CueIcons.search,
-          hintText: 'Name, username or phone number',
+          hintText: 'Name or username',
           semanticLabel: 'Search',
           onChanged: (v) => ref.read(addFriendQueryProvider.notifier).set(v),
         ),

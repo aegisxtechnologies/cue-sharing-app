@@ -13,7 +13,7 @@ import '../../../core/widgets/cue_toast.dart';
 import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
-/// 02 Welcome and phone number. Phone number sign-in only (+92).
+/// 02 Welcome. Google sign-in only.
 class WelcomeScreen extends ConsumerStatefulWidget {
   const WelcomeScreen({super.key});
 
