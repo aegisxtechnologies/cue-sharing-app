@@ -64,9 +64,9 @@ Future<void> initFirebase() async {
   // android/app/build.gradle.kts), so there is no default app to clash with.
   await Firebase.initializeApp(
     options: const FirebaseOptions(
-      // Not a real key. It only has to look like one: the Android SDK
-      // checks the format (an "A" and 38 more characters).
-      apiKey: 'AIzaSyDemoKeyForCueUpEmulator0000000000',
+      // Synthetic emulator value. Android requires A followed by 38 characters.
+      // This placeholder has no Google API key prefix or associated credentials.
+      apiKey: 'A00000000000000000000000000000000000000',
       appId: '1:1:android:cueupdemo',
       messagingSenderId: '1',
       projectId: 'demo-cueup',
