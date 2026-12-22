@@ -15,7 +15,9 @@ abstract interface class PlayRepository {
 
   Future<void> acceptChallenge(String challengeId);
 
-  Future<void> declineChallenge(String challengeId);
+  /// [reason] is one of the decline reasons, or null for "just decline".
+  /// The challenger is told.
+  Future<void> declineChallenge(String challengeId, {String? reason});
 
   Future<void> cancelChallenge(String challengeId);
 
@@ -31,7 +33,7 @@ abstract interface class PlayRepository {
   Future<MatchRecord> confirmResult(String matchId);
 
   /// The signed-in player disputes a score the opponent entered.
-  Future<void> disputeResult(String matchId);
+  Future<void> disputeResult(String matchId, {String? reason});
 
   /// Mock only. Lets a developer play the opponent's confirmation. A
   /// Firebase implementation throws [UnsupportedError].

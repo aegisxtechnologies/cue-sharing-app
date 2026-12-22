@@ -350,12 +350,63 @@ void main() {
     await expectLater(play.confirmResult(m.id), throwsA(anything));
     // Dispute from the opponent leaves the rating alone.
     await signIn(phoneB);
-    await play.disputeResult(m.id);
-    expect(
-      (await play.matches()).firstWhere((x) => x.id == m.id).status,
-      MatchStatus.disputed,
-    );
+    await play.disputeResult(m.id, reason: 'Wrong frame count');
+    // The result is taken back and the match is upcoming again, so either
+    // player can enter the score again.
+    expect((await play.matches()).any((x) => x.id == m.id), isFalse);
+    final again = (await play.challenges()).firstWhere((x) => x.id == c.id);
+    expect(again.status, ChallengeStatus.accepted);
     expect((await profile.me()).rating, 588);
+
+    // The player who entered it is told why.
+    await signIn(phoneA);
+    await _eventually(
+      () async => (await profile.notifications()).any(
+        (n) => n.text.contains('disputed your result: wrong frame count'),
+      ),
+      reason: 'dispute notification',
+    );
+    // Re-entering works.
+    final redo = await play.submitResult(
+      challengeId: c.id,
+      mine: 2,
+      theirs: 0,
+      highBreak: 0,
+    );
+    expect(redo.status, MatchStatus.awaiting);
+    await signIn(phoneB);
+  });
+
+  test('a declined or cancelled challenge tells the other player', () async {
+    // Bob is signed in.
+    await signIn(phoneA);
+    await _cool(uidA, 'challenge');
+    final c = await play.createChallenge(
+      ChallengeDraft(opponentId: uidB, clubId: 'c$run'),
+    );
+    await signIn(phoneB);
+    await play.declineChallenge(c.id, reason: 'Busy this week');
+
+    await _cool(uidB, 'challenge');
+    final c2 = await play.createChallenge(
+      ChallengeDraft(opponentId: uidA, clubId: 'c$run'),
+    );
+    await play.cancelChallenge(c2.id);
+
+    await signIn(phoneA);
+    await _eventually(
+      () async => (await profile.notifications()).any(
+        (n) => n.text.contains('declined your challenge. Busy this week.'),
+      ),
+      reason: 'decline notification',
+    );
+    await _eventually(
+      () async => (await profile.notifications()).any(
+        (n) => n.text.contains('cancelled your match'),
+      ),
+      reason: 'cancel notification',
+    );
+    await signIn(phoneB);
   });
 
   test('feed: post, shabash, comment, friend sees it, hide, report', () async {

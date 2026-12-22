@@ -53,13 +53,25 @@ class FirebasePlayRepository implements PlayRepository {
         .where('toId', isEqualTo: me)
         .where('status', whereIn: _open)
         .get();
-    final docs = [...received.docs, ...sent.docs]
-      ..sort((a, b) {
-        final x = asDate(a.data()['createdAt']);
-        final y = asDate(b.data()['createdAt']);
-        if (x == null || y == null) return 0;
-        return y.compareTo(x);
-      });
+    // Challenges from or to a player you blocked are hidden, including any
+    // that were open before the block.
+    final blocked = {
+      for (final d in (await _fb.meDoc.collection('blocked').get()).docs) d.id,
+    };
+    final docs =
+        [...received.docs, ...sent.docs]
+            .where(
+              (d) =>
+                  !blocked.contains(d.data()['fromId']) &&
+                  !blocked.contains(d.data()['toId']),
+            )
+            .toList()
+          ..sort((a, b) {
+            final x = asDate(a.data()['createdAt']);
+            final y = asDate(b.data()['createdAt']);
+            if (x == null || y == null) return 0;
+            return y.compareTo(x);
+          });
     return docs.map(_challenge).toList();
   }
 
@@ -144,13 +156,20 @@ class FirebasePlayRepository implements PlayRepository {
   Future<void> acceptChallenge(String challengeId) =>
       _setStatus(challengeId, 'accepted');
 
+  /// The challenger is told, with the reason when there is one (a Cloud
+  /// Function writes the notification).
   @override
-  Future<void> declineChallenge(String challengeId) =>
-      _setStatus(challengeId, 'declined');
+  Future<void> declineChallenge(String challengeId, {String? reason}) =>
+      _challenges.doc(challengeId).update({
+        'status': 'declined',
+        'declineReason': ?reason,
+      });
 
+  /// Saves who cancelled, so the other player can be told.
   @override
-  Future<void> cancelChallenge(String challengeId) =>
-      _setStatus(challengeId, 'cancelled');
+  Future<void> cancelChallenge(String challengeId) => _challenges
+      .doc(challengeId)
+      .update({'status': 'cancelled', 'cancelledBy': _fb.uid});
 
   @override
   Future<MatchRecord> submitResult({
@@ -194,9 +213,12 @@ class FirebasePlayRepository implements PlayRepository {
     return _matchById(matchId);
   }
 
+  /// The result is taken back and the match goes back to Upcoming, so either
+  /// player can enter the score again. The function keeps a record of the
+  /// dispute for staff and tells the player who entered it.
   @override
-  Future<void> disputeResult(String matchId) =>
-      _fb.callFunction('disputeMatch', {'matchId': matchId});
+  Future<void> disputeResult(String matchId, {String? reason}) =>
+      _fb.callFunction('disputeMatch', {'matchId': matchId, 'reason': ?reason});
 
   @override
   Future<MatchRecord> simulateOpponentConfirm(String matchId) {

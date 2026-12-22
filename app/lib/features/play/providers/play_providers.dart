@@ -174,8 +174,10 @@ class PlayActions {
     _ref.refreshAllData();
   }
 
-  Future<void> decline(String challengeId) async {
-    await _ref.read(playRepositoryProvider).declineChallenge(challengeId);
+  Future<void> decline(String challengeId, {String? reason}) async {
+    await _ref
+        .read(playRepositoryProvider)
+        .declineChallenge(challengeId, reason: reason);
     _ref.refreshAllData();
   }
 
@@ -209,8 +211,10 @@ class PlayActions {
     return match;
   }
 
-  Future<void> dispute(String matchId) async {
-    await _ref.read(playRepositoryProvider).disputeResult(matchId);
+  Future<void> dispute(String matchId, {String? reason}) async {
+    await _ref
+        .read(playRepositoryProvider)
+        .disputeResult(matchId, reason: reason);
     _ref.refreshAllData();
   }
 

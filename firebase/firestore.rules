@@ -350,11 +350,27 @@ service cloud.firestore {
         && !blockedBy(incoming().toId)
         && acceptsChallengeFrom(incoming().toId)
         && paced('challenge', id);
+      // A decline may carry one of the reasons the app offers (it ends up in
+      // the challenger's notification, so no free text). A cancel names the
+      // player who cancelled, so the other one can be told.
       allow update: if signedIn()
         && isPlayerIn(resource.data)
-        && changesOnly(['status'])
-        && validChallengeMove(id);
+        && changesOnly(['status', 'declineReason', 'cancelledBy'])
+        && validChallengeMove(id)
+        && (!('declineReason' in incoming().diff(resource.data).affectedKeys())
+            || (incoming().status == 'declined'
+                && incoming().declineReason in
+                  ['Busy this week', 'Not this format', 'Another time']))
+        && (!('cancelledBy' in incoming().diff(resource.data).affectedKeys())
+            || (incoming().status == 'cancelled'
+                && incoming().cancelledBy == request.auth.uid));
       allow delete: if false;
+    }
+
+    // Disputed results, kept by the disputeMatch function for staff. Nobody
+    // reads or writes them from the app.
+    match /disputes/{id} {
+      allow read, write: if false;
     }
 
     // A result belongs to one accepted challenge and uses the challenge's id,

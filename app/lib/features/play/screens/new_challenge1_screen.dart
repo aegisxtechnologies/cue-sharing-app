@@ -52,9 +52,11 @@ class NewChallenge1Screen extends ConsumerWidget {
             ),
             for (final f in list) _FriendChoice(friend: f),
             if (list.isEmpty)
-              const Text(
-                'No friends match that.',
-                style: TextStyle(
+              Text(
+                all.isEmpty
+                    ? 'Add a friend first, then challenge them here.'
+                    : 'No friends match that.',
+                style: const TextStyle(
                   fontSize: AppFontSizes.caption,
                   color: AppColors.muted,
                 ),

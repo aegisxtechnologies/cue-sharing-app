@@ -13,9 +13,10 @@ type Target =
   | "confirmResult"
   | "friendRequests"
   | "feed"
-  | "clubDetail";
+  | "clubDetail"
+  | "play";
 
-async function notify(
+export async function notify(
   toUid: string,
   fromUid: string,
   kind: Kind,
@@ -47,6 +48,26 @@ export const onChallengeCreated = onDocumentCreated("challenges/{id}", async (ev
     "challengeIncoming",
     event.params.id,
   );
+});
+
+/**
+ * A challenge was declined or cancelled: tell the other player. A decline
+ * carries the reason the player picked, if any. A cancel names who cancelled
+ * (the app writes `cancelledBy`); one without it is not announced.
+ */
+export const onChallengeUpdated = onDocumentUpdated("challenges/{id}", async (event) => {
+  const before = event.data?.before.data();
+  const after = event.data?.after.data();
+  if (!before || !after || before.status === after.status) return;
+
+  if (after.status === "declined") {
+    const reason = typeof after.declineReason === "string" ? ` ${after.declineReason}.` : "";
+    await notify(after.fromId, after.toId, "challenge", ` declined your challenge.${reason}`, "play");
+  } else if (after.status === "cancelled" && typeof after.cancelledBy === "string") {
+    const by = after.cancelledBy as string;
+    const other = by === after.fromId ? after.toId : after.fromId;
+    await notify(other, by, "challenge", " cancelled your match.", "play");
+  }
 });
 
 export const onFriendshipCreated = onDocumentCreated("friendships/{id}", async (event) => {

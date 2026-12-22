@@ -224,7 +224,7 @@ class MockPlayRepository implements PlayRepository {
   }
 
   @override
-  Future<void> declineChallenge(String challengeId) async {
+  Future<void> declineChallenge(String challengeId, {String? reason}) async {
     _db.challenges = _db.challenges.where((c) => c.id != challengeId).toList();
   }
 
@@ -267,12 +267,11 @@ class MockPlayRepository implements PlayRepository {
     return _db.applyConfirmedResult(m);
   }
 
+  /// As in the prototype: the disputed result is taken off the list, and the
+  /// players enter the score again.
   @override
-  Future<void> disputeResult(String matchId) async {
-    _db.matches = [
-      for (final m in _db.matches)
-        m.id == matchId ? m.copyWith(status: MatchStatus.disputed) : m,
-    ];
+  Future<void> disputeResult(String matchId, {String? reason}) async {
+    _db.matches = _db.matches.where((m) => m.id != matchId).toList();
   }
 
   @override

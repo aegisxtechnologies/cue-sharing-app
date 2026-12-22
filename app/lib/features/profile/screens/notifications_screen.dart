@@ -14,6 +14,14 @@ import '../../../data/models/app_notification.dart';
 import '../../../data/providers.dart';
 import '../providers/profile_providers.dart';
 
+/// [text] with exactly one full stop at the end, for the screen reader label.
+/// Notification texts usually end with one already.
+String _sentence(String text) {
+  final t = text.trim();
+  if (t.isEmpty) return '';
+  return RegExp(r'[.!?]$').hasMatch(t) ? t : '$t.';
+}
+
 /// 44 Notifications.
 class NotificationsScreen extends ConsumerWidget {
   const NotificationsScreen({super.key});
@@ -77,6 +85,8 @@ class _NotificationRow extends ConsumerWidget {
         context.go(Routes.feed);
       case NotificationTarget.clubDetail:
         context.push(Routes.clubDetail(id));
+      case NotificationTarget.play:
+        context.go(Routes.play);
     }
   }
 
@@ -88,7 +98,7 @@ class _NotificationRow extends ConsumerWidget {
       button: true,
       label:
           '${unread ? 'New. ' : ''}${notification.actor} '
-          '${notification.text}. ${notification.when}',
+          '${_sentence(notification.text)} ${notification.when}',
       excludeSemantics: true,
       child: InkWell(
         onTap: () {

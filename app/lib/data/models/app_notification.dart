@@ -9,6 +9,7 @@ enum NotificationTarget {
   friendRequests,
   feed,
   clubDetail,
+  play,
 }
 
 @immutable

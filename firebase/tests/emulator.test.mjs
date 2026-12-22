@@ -684,13 +684,14 @@ test("confirmMatch: only the opponent confirms, and the rating moves once", asyn
   assert.equal(again.status, 400);
 });
 
-test("disputeMatch leaves both ratings alone", async () => {
+test("disputeMatch takes the result back, keeps a record and leaves ratings alone", async () => {
   const cat = await signUp("dis-cat");
   const dave = await signUp("dis-dave");
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.doc(`users/${cat.uid}`).set(profile({ name: "Cat" }));
     await db.doc(`users/${dave.uid}`).set(profile({ name: "Dave" }));
+    await db.doc("challenges/dis").set({ fromId: cat.uid, toId: dave.uid, status: "played" });
     await db.doc("matches/dis").set({
       playerA: cat.uid,
       playerB: dave.uid,
@@ -700,12 +701,41 @@ test("disputeMatch leaves both ratings alone", async () => {
       status: "awaitingConfirm",
     });
   });
-  const res = await call(dave.token, "disputeMatch", { matchId: "dis" });
+  // Only the reasons the app offers.
+  const bad = await call(dave.token, "disputeMatch", { matchId: "dis", reason: "pay me" });
+  assert.equal(bad.status, 400);
+
+  const res = await call(dave.token, "disputeMatch", { matchId: "dis", reason: "Wrong frame count" });
   assert.equal(res.status, 200);
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    assert.equal((await db.doc("matches/dis").get()).data().status, "disputed");
+    // The result is gone and the match is upcoming again (re-enter the score).
+    assert.equal((await db.doc("matches/dis").get()).exists, false);
+    assert.equal((await db.doc("challenges/dis").get()).data().status, "accepted");
+    // Staff keep a record.
+    const records = (await db.collection("disputes").where("matchId", "==", "dis").get()).docs;
+    assert.equal(records.length, 1);
+    assert.equal(records[0].data().reason, "Wrong frame count");
+    assert.equal(records[0].data().disputedBy, dave.uid);
     assert.equal((await db.doc(`users/${cat.uid}`).get()).data().rating, 1200);
     assert.equal((await db.doc(`users/${dave.uid}`).get()).data().rating, 1200);
   });
+  // Players cannot read the record.
+  await assertFails(env.authenticatedContext(cat.uid).firestore().collection("disputes").get());
+});
+
+test("a decline reason comes from the app's list, and only the canceller is named", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("challenges/dr1").set(challengeFor("pending")); // bob -> ali
+    await db.doc("challenges/dr2").set(challengeFor("accepted"));
+  });
+  const ali = env.authenticatedContext("ali").firestore();
+  const bob = env.authenticatedContext("bob").firestore();
+  await assertFails(ali.doc("challenges/dr1").update({ status: "declined", declineReason: "Send me money" }));
+  await assertFails(ali.doc("challenges/dr1").update({ status: "accepted", declineReason: "Busy this week" }));
+  await assertSucceeds(ali.doc("challenges/dr1").update({ status: "declined", declineReason: "Busy this week" }));
+
+  await assertFails(bob.doc("challenges/dr2").update({ status: "cancelled", cancelledBy: "ali" }));
+  await assertSucceeds(bob.doc("challenges/dr2").update({ status: "cancelled", cancelledBy: "bob" }));
 });

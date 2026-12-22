@@ -22,12 +22,13 @@ const List<String> kDisputeReasons = [
 Future<void> showDisputeSheet(BuildContext context, {required String matchId}) {
   final container = ProviderScope.containerOf(context);
   final router = GoRouter.of(context);
+  String? reason;
 
   return showCueSheet<void>(
     context,
     builder: (sheetContext) => [
       const Text('What’s wrong with the score?', style: AppText.title),
-      const ReasonChips(reasons: kDisputeReasons),
+      ReasonChips(reasons: kDisputeReasons, onChanged: (r) => reason = r),
       Row(
         children: [
           Expanded(
@@ -44,7 +45,9 @@ Future<void> showDisputeSheet(BuildContext context, {required String matchId}) {
               kind: CueButtonKind.danger,
               onPressed: () async {
                 Navigator.of(sheetContext).pop();
-                await container.read(playActionsProvider).dispute(matchId);
+                await container
+                    .read(playActionsProvider)
+                    .dispute(matchId, reason: reason);
                 router.go(Routes.play);
                 showCueToast(
                   'Dispute sent. Both of you can re-enter the score.',

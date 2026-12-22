@@ -3,11 +3,18 @@ import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { eloDelta } from "./elo";
+import { notify } from "./notifications";
 
 initializeApp();
 const db = getFirestore();
 
-export * from "./notifications";
+export {
+  onChallengeCreated,
+  onChallengeUpdated,
+  onFriendshipCreated,
+  onMatchCreated,
+  onMatchUpdated,
+} from "./notifications";
 
 /**
  * Removes the signed-in player's profile, posts, comments, matches,
@@ -97,24 +104,67 @@ export const confirmMatch = onCall(async (request) => {
   return { ok: true };
 });
 
-/** The second player says the score is wrong. No rating changes. */
+/** The reasons on the dispute sheet in the app. */
+const DISPUTE_REASONS = [
+  "Wrong frame count",
+  "We didn’t play",
+  "Wrong opponent",
+  "Something else",
+];
+
+/**
+ * The second player says the score is wrong. No rating changes.
+ *
+ * As in the prototype ("Both of you can re-enter the score"): the result is
+ * taken back and the challenge goes back to Upcoming, so either player can
+ * enter the score again. The disputed result is kept in `disputes/` for staff
+ * (players cannot read it), and the player who entered it is told why.
+ */
 export const disputeMatch = onCall(async (request) => {
   const uid = request.auth?.uid;
   const matchId = request.data?.matchId;
+  const reason = request.data?.reason;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
   if (typeof matchId !== "string") {
     throw new HttpsError("invalid-argument", "matchId is required.");
   }
+  if (reason != null && !DISPUTE_REASONS.includes(reason)) {
+    throw new HttpsError("invalid-argument", "Unknown reason.");
+  }
 
-  const ref = db.doc(`matches/${matchId}`);
-  const snap = await ref.get();
-  const m = snap.data();
-  if (!m || m.status !== "awaitingConfirm") {
-    throw new HttpsError("failed-precondition", "Nothing to dispute.");
-  }
-  if (m.enteredBy === uid || ![m.playerA, m.playerB].includes(uid)) {
-    throw new HttpsError("permission-denied", "Only the opponent disputes.");
-  }
-  await ref.update({ status: "disputed" });
+  const matchRef = db.doc(`matches/${matchId}`);
+  // A result uses its challenge's id (see firestore.rules).
+  const challengeRef = db.doc(`challenges/${matchId}`);
+  const m = await db.runTransaction(async (tx) => {
+    const [snap, challenge] = await Promise.all([tx.get(matchRef), tx.get(challengeRef)]);
+    const data = snap.data();
+    if (!data || data.status !== "awaitingConfirm") {
+      throw new HttpsError("failed-precondition", "Nothing to dispute.");
+    }
+    if (data.enteredBy === uid || ![data.playerA, data.playerB].includes(uid)) {
+      throw new HttpsError("permission-denied", "Only the opponent disputes.");
+    }
+    tx.create(db.collection("disputes").doc(), {
+      matchId,
+      match: data,
+      disputedBy: uid,
+      reason: reason ?? null,
+      at: FieldValue.serverTimestamp(),
+    });
+    tx.delete(matchRef);
+    if (challenge.exists && challenge.data()?.status === "played") {
+      tx.update(challengeRef, { status: "accepted" });
+    }
+    return data;
+  });
+
+  const why = typeof reason === "string" ? `: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}` : "";
+  await notify(
+    m.enteredBy,
+    uid,
+    "result",
+    ` disputed your result${why}. Enter the score again.`,
+    "play",
+  );
   return { ok: true };
 });

@@ -65,11 +65,11 @@ void main() {
       highBreak: 12,
     );
 
-    await play.disputeResult(match.id);
+    await play.disputeResult(match.id, reason: 'Wrong frame count');
 
+    // As in the prototype, the disputed result is taken back.
     final matches = await play.matches();
-    final updated = matches.firstWhere((m) => m.id == match.id);
-    expect(updated.status, MatchStatus.disputed);
+    expect(matches.any((m) => m.id == match.id), isFalse);
     expect(await myRating(), before);
   });
 
