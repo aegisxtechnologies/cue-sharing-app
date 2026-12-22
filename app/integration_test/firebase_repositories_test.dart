@@ -143,6 +143,9 @@ void main() {
     expect(kUseFirebase, isTrue, reason: 'run with USE_FIREBASE=true');
     expect(kEmulatorHost, isNotEmpty, reason: 'set FIREBASE_EMULATOR_HOST');
     await initFirebase();
+    // The phone may still be signed in from using the app by hand (the test
+    // app installs over it and keeps the saved sign-in). Start signed out.
+    await FirebaseAuth.instance.signOut();
     fb = FirebaseServices();
     auth = FirebaseAuthRepository(fb);
     profile = FirebaseProfileRepository(fb);

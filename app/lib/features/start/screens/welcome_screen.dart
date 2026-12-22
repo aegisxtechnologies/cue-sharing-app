@@ -11,6 +11,7 @@ import '../../../core/utils/links.dart';
 import '../../../core/widgets/brand_marks.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_toast.dart';
+import '../../../data/firebase/firebase_bootstrap.dart' show kEmulatorHost;
 import '../../../data/providers.dart';
 import '../providers/start_providers.dart';
 
@@ -25,12 +26,15 @@ class WelcomeScreen extends ConsumerStatefulWidget {
 class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   bool _busy = false;
 
-  Future<void> _signIn() async {
+  Future<void> _signIn([String? testPlayer]) async {
     if (_busy) return;
     setState(() => _busy = true);
     bool signedIn;
     try {
-      signedIn = await ref.read(startActionsProvider).signInWithGoogle();
+      final start = ref.read(startActionsProvider);
+      signedIn = testPlayer == null
+          ? await start.signInWithGoogle()
+          : await start.signInAsTestPlayer(testPlayer);
     } catch (_) {
       if (mounted) showCueToast('Could not sign in. Try again.');
       signedIn = false;
@@ -96,6 +100,36 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                           label: 'Continue with Google',
                           onPressed: _signIn,
                         ),
+                        // Only when the app runs against the local test
+                        // database (see firebase/tests/README): Google
+                        // sign-in cannot work there.
+                        if (kEmulatorHost.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          const Text(
+                            'Local test database: sign in as a test player',
+                            style: AppText.caption,
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              for (final name in const [
+                                'ali',
+                                'bob',
+                                'cara',
+                                'dan',
+                              ]) ...[
+                                Expanded(
+                                  child: CueButton(
+                                    label: name,
+                                    kind: CueButtonKind.outline,
+                                    onPressed: () => _signIn(name),
+                                  ),
+                                ),
+                                if (name != 'dan') const SizedBox(width: 8),
+                              ],
+                            ],
+                          ),
+                        ],
                         const SizedBox(height: 2),
                         const _LegalLine(),
                       ],

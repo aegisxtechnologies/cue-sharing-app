@@ -14,6 +14,8 @@ firebase/functions/lib/
 .firebase/
 *-debug.log
 firebase/tests/*.log
+# The local test database (npm run dev saves it here between sessions)
+firebase/tests/emulator-data/
 
 # OS
 .DS_Store

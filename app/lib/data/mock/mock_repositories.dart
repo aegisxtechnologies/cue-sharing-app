@@ -34,6 +34,9 @@ class MockAuthRepository implements AuthRepository {
   Future<bool> signInWithGoogle() async => true;
 
   @override
+  Future<bool> signInAsTestPlayer(String name) async => true;
+
+  @override
   Future<void> sendOtp(String phoneDigits) async {}
 
   @override

@@ -46,7 +46,7 @@ class AddFriendScreen extends ConsumerWidget {
               Expanded(
                 child: TitleBlock(
                   'Invite on WhatsApp',
-                  lines: ['Friends who join are added automatically.'],
+                  lines: ['Send your friends a link to join.'],
                 ),
               ),
               Icon(CueIcons.chevron, size: 18, color: AppColors.muted),
@@ -60,8 +60,10 @@ class AddFriendScreen extends ConsumerWidget {
             onRetry: () => ref.invalidate(peopleSearchProvider(query)),
           ),
           data: (people) => people.isEmpty
-              ? const Text(
-                  'No one found. Try a different name or invite them.',
+              ? Text(
+                  query.trim().isEmpty
+                      ? 'Type a name or username to find a player.'
+                      : 'No one found. Try a different name or invite them.',
                   style: AppText.caption,
                 )
               : Column(

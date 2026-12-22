@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../repositories/auth_repository.dart';
+import 'firebase_bootstrap.dart' show kEmulatorHost;
 import 'firebase_services.dart';
 
 /// Phone number sign-in (+92) with Firebase Authentication.
@@ -37,6 +38,29 @@ class FirebaseAuthRepository implements AuthRepository {
       }
       rethrow;
     }
+  }
+
+  @override
+  Future<bool> signInAsTestPlayer(String name) async {
+    // Never against a real project: these accounts have a known password.
+    if (kEmulatorHost.isEmpty) {
+      throw StateError('Test players only exist on the local emulators.');
+    }
+    final email = '${name.toLowerCase()}@test.cueup.local';
+    const password = 'password123';
+    try {
+      await _fb.auth.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+    } on FirebaseAuthException catch (e) {
+      if (e.code != 'user-not-found' && e.code != 'invalid-credential') rethrow;
+      await _fb.auth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+    }
+    return true;
   }
 
   @override

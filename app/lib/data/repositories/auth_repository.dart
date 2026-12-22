@@ -14,6 +14,11 @@ abstract interface class AuthRepository {
   /// false when they closed the picker.
   Future<bool> signInWithGoogle();
 
+  /// Signs in as a made-up player ("ali", "bob"...), creating the account on
+  /// first use. Only for testing against the local Firebase emulators: the
+  /// Firebase version refuses to run anywhere else.
+  Future<bool> signInAsTestPlayer(String name);
+
   /// Sends a 6-digit code by SMS. [phoneDigits] is the 10 digits after +92.
   Future<void> sendOtp(String phoneDigits);
 

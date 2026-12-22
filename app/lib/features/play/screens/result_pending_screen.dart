@@ -14,6 +14,7 @@ import '../../../core/widgets/cue_toast.dart';
 import '../../../core/widgets/list_widgets.dart';
 import '../../../core/widgets/score_board.dart';
 import '../../../core/widgets/screen_scaffold.dart';
+import '../../../data/firebase/firebase_bootstrap.dart' show kUseFirebase;
 import '../providers/play_providers.dart';
 
 /// 24 Waiting for confirmation. The rating has not changed yet.
@@ -73,8 +74,9 @@ class ResultPendingScreen extends ConsumerWidget {
               rightScore: v.match.theirs,
             ),
             // The real opponent confirms on their own phone. This button
-            // exists only in debug builds, to try the flow with mock data.
-            if (kDebugMode)
+            // exists only in debug builds on the sample data, to try the flow
+            // alone. On Firebase only the opponent can confirm.
+            if (kDebugMode && !kUseFirebase)
               CueButton(
                 label: 'Simulate: opponent confirms',
                 kind: CueButtonKind.outline,

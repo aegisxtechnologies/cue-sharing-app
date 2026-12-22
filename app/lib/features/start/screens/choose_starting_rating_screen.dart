@@ -17,7 +17,9 @@ class ChooseStartingRatingScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selected = ref.watch(
-      registrationProvider.select((registration) => registration.startingRating),
+      registrationProvider.select(
+        (registration) => registration.startingRating,
+      ),
     );
 
     return ScreenScaffold(

@@ -1,6 +1,6 @@
 # CueUp backend (Firebase)
 
-Cloud Firestore, Authentication (phone, +92), Cloud Functions (TypeScript).
+Cloud Firestore, Authentication (Google sign-in), Cloud Functions (TypeScript), Hosting (the privacy policy, terms and account deletion pages in `hosting/`).
 
 | Path | What it is |
 | --- | --- |
@@ -36,6 +36,41 @@ flutter test integration_test/firebase_repositories_test.dart -d emulator-5554 \
 
 Without `USE_FIREBASE=true` the app runs on the sample data, as before.
 
+## Test by hand on two phones (local database)
+
+This is the full app against a database on your own computer, with the real
+security rules and the real rating function. Nothing touches your Firebase
+project, so you can break things freely.
+
+```
+cd firebase/tests
+npm run dev      # starts Auth, Firestore and Functions. Saves data on Ctrl+C.
+npm run seed     # (second terminal) adds sample clubs and pros. Once is enough.
+```
+
+Then build the app once and put it on two Android emulators:
+
+```
+cd app
+flutter build apk --debug --dart-define=USE_FIREBASE=true --dart-define=FIREBASE_EMULATOR_HOST=10.0.2.2
+adb -s emulator-5554 install -r build/app/outputs/flutter-apk/app-debug.apk
+adb -s emulator-5556 install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+
+Start the two phones with `emulator -avd Pixel_6 -port 5554` and
+`emulator -avd Cue_Sync_B -port 5556`. Two emulators need about 6 GB of RAM on
+top of the build, so boot the second one after the build has finished.
+
+In an emulator build the welcome screen has four **test player** buttons (ali,
+bob, cara, dan) instead of a working Google sign-in. Sign in as ali on one
+phone and bob on the other, and play a whole match between them. The test
+buttons are not in normal builds, and the sign-in code refuses to run unless
+the app was started against the emulators.
+
+The database lives in `firebase/tests/emulator-data/` (not in git). Delete that
+folder for a clean start. Look at the data in the Emulator UI,
+http://127.0.0.1:4000.
+
 ## Connect a real project
 
 Only you can do these steps (they need your Google account):
@@ -50,7 +85,6 @@ Only you can do these steps (they need your Google account):
 
 ## Known limits (fix before launch)
 
-- Posts are visible to the author, accepted friends and the CueUp account (enforced in the rules, with comments and Shabash following the post). The "clubs" audience on a post is stored but not enforced yet.
-- "They won't see you or be able to challenge you" after a block is only enforced in the app.
+- Club posts are saved once per club and visible to its members. Joining a club is open to everyone, so a club post is effectively public to anyone who joins.
 - Push notifications (Cloud Messaging) are not wired up yet. In-app notifications are.
 - Profile photos are not wired up yet (the Storage rules are ready).

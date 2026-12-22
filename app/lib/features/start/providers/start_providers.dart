@@ -60,6 +60,11 @@ class StartActions {
     return _ref.read(authRepositoryProvider).signInWithGoogle();
   }
 
+  /// Testing against the local emulators only (see the welcome screen).
+  Future<bool> signInAsTestPlayer(String name) {
+    return _ref.read(authRepositoryProvider).signInAsTestPlayer(name);
+  }
+
   Future<void> sendOtp() async {
     await _ref.read(authRepositoryProvider).sendOtp(_ref.read(phoneProvider));
   }

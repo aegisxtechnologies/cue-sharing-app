@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
 import '../core/utils/state_holder.dart';
 import 'firebase/firebase_auth_repository.dart';
@@ -192,9 +193,24 @@ final playBadgeCountProvider = FutureProvider<int>((ref) async {
 // By-id reads.
 // -----------------------------------------------------------------------------
 
+/// A club by id. A match can name a club that has since been removed, or no
+/// club at all, so an unknown id gives a plain placeholder rather than some
+/// other club (or an error when there are no clubs yet).
 final clubProvider = FutureProvider.family<Club, String>((ref, id) async {
   final all = await ref.watch(clubsProvider.future);
-  return all.firstWhere((c) => c.id == id, orElse: () => all.first);
+  for (final c in all) {
+    if (c.id == id) return c;
+  }
+  return Club(
+    id: id,
+    name: 'Club not set',
+    area: '',
+    city: '',
+    tables: 0,
+    hours: '',
+    members: 0,
+    about: '',
+  );
 });
 
 final matchProvider = FutureProvider.family<MatchRecord, String>((
@@ -257,23 +273,58 @@ final phoneProvider = holder<String>('');
 /// The 6-digit code typed on the code screen. Cleared on sign out too.
 final otpCodeProvider = holder<String>('');
 
-/// Re-reads everything after a change. Cheap, and always right.
+/// Every piece of data a screen can show.
+List<ProviderOrFamily> get _allData => [
+  meProvider,
+  personProvider,
+  friendsProvider,
+  incomingRequestsProvider,
+  blockedProvider,
+  suggestionsProvider,
+  peopleSearchProvider,
+  challengesProvider,
+  matchesProvider,
+  postsProvider,
+  clubsProvider,
+  followedProsProvider,
+  notificationsProvider,
+  notificationPrefsProvider,
+  challengeAudienceProvider,
+];
+
+/// What another player can change for you while the app is open: a friend
+/// request, a challenge, a result to confirm, a notification. Small queries,
+/// so they can be checked every so often. The feed is left out here: it reads
+/// many documents, so it refreshes when you move between screens instead.
+List<ProviderOrFamily> get _changedByOthers => [
+  notificationsProvider,
+  incomingRequestsProvider,
+  friendsProvider,
+  challengesProvider,
+  matchesProvider,
+];
+
+/// Re-reads everything after a change. Riverpod only fetches again what a
+/// screen is showing right now, so this is cheap and always right.
 extension DataRefresh on Ref {
   void refreshAllData() {
-    invalidate(meProvider);
-    invalidate(personProvider);
-    invalidate(friendsProvider);
-    invalidate(incomingRequestsProvider);
-    invalidate(blockedProvider);
-    invalidate(suggestionsProvider);
-    invalidate(peopleSearchProvider);
-    invalidate(challengesProvider);
-    invalidate(matchesProvider);
-    invalidate(postsProvider);
-    invalidate(clubsProvider);
-    invalidate(followedProsProvider);
-    invalidate(notificationsProvider);
-    invalidate(notificationPrefsProvider);
-    invalidate(challengeAudienceProvider);
+    for (final p in _allData) {
+      invalidate(p);
+    }
+  }
+}
+
+/// The same from a widget (see `LiveRefresh` in app.dart).
+extension WidgetDataRefresh on WidgetRef {
+  void refreshAllData() {
+    for (final p in _allData) {
+      invalidate(p);
+    }
+  }
+
+  void refreshChangedByOthers() {
+    for (final p in _changedByOthers) {
+      invalidate(p);
+    }
   }
 }

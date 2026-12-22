@@ -64,6 +64,17 @@ class _NewChallenge2ScreenState extends ConsumerState<NewChallenge2Screen> {
         final choices = allClubs
             .where((c) => c.joined || c.city == me.city)
             .toList();
+        // The draft starts with a club id from the sample data. When that club
+        // is not one of the choices (always the case on Firebase), pick the
+        // first real one, so the club on screen is the club that is sent.
+        if (!choices.any((c) => c.id == draft.clubId)) {
+          final fallback = choices.isEmpty ? '' : choices.first.id;
+          if (draft.clubId != fallback) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) notifier.setClub(fallback);
+            });
+          }
+        }
 
         return ScreenScaffold(
           title: 'Set up the match',
