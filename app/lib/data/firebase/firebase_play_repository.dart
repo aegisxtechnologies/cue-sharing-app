@@ -132,19 +132,21 @@ class FirebasePlayRepository implements PlayRepository {
     final opponent = draft.opponentId;
     if (opponent == null) throw ArgumentError('Pick an opponent first.');
     final ref = _challenges.doc();
-    final batch = _fb.pacedBatch('challenge', ref: ref.id);
-    batch.set(ref, {
-      'fromId': _fb.uid,
-      'toId': _fb.toUid(opponent),
-      'format': draft.format,
-      'frames': draft.frames,
-      'clubId': draft.clubId,
-      'when': draft.when,
-      'message': draft.message,
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    await _fb.commitPaced(batch);
+    await _fb.paced(
+      'challenge',
+      ref: ref.id,
+      writes: (batch) => batch.set(ref, {
+        'fromId': _fb.uid,
+        'toId': _fb.toUid(opponent),
+        'format': draft.format,
+        'frames': draft.frames,
+        'clubId': draft.clubId,
+        'when': draft.when,
+        'message': draft.message,
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
     final all = await challenges();
     return all.firstWhere((c) => c.id == ref.id);
   }

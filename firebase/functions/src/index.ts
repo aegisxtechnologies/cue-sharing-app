@@ -8,6 +8,19 @@ import { notify } from "./notifications";
 initializeApp();
 const db = getFirestore();
 
+/**
+ * Callable functions only answer the real app (App Check). The local
+ * emulators have no App Check, so it is off there.
+ */
+const callable = { enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== "true" };
+
+/**
+ * Only this many confirmed results between the same two players in 24 hours
+ * move their ratings. More still count as wins and losses, so two accounts
+ * cannot farm rating by playing each other over and over.
+ */
+const RATED_RESULTS_PER_PAIR_PER_DAY = 3;
+
 export {
   onChallengeCreated,
   onChallengeUpdated,
@@ -21,7 +34,7 @@ export {
  * challenges, friendships and the sign-in itself. Players cannot delete their
  * own user document (see firestore.rules), so this runs here.
  */
-export const deleteAccount = onCall(async (request) => {
+export const deleteAccount = onCall(callable, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
 
@@ -53,7 +66,7 @@ export const deleteAccount = onCall(async (request) => {
  * The second player confirms a result. This is the only place a match becomes
  * 'confirmed' and the only place a rating changes. The app never writes it.
  */
-export const confirmMatch = onCall(async (request) => {
+export const confirmMatch = onCall(callable, async (request) => {
   const uid = request.auth?.uid;
   const matchId = request.data?.matchId;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
@@ -77,13 +90,28 @@ export const confirmMatch = onCall(async (request) => {
 
     const aRef = db.doc(`users/${m.playerA}`);
     const bRef = db.doc(`users/${m.playerB}`);
-    const [a, b] = await Promise.all([tx.get(aRef), tx.get(bRef)]);
+    const pair = (x: string, y: string) =>
+      db.collection("matches").where("playerA", "==", x).where("playerB", "==", y);
+    const [a, b, ab, ba] = await Promise.all([
+      tx.get(aRef),
+      tx.get(bRef),
+      tx.get(pair(m.playerA, m.playerB)),
+      tx.get(pair(m.playerB, m.playerA)),
+    ]);
     const ratingA: number = a.data()!.rating;
     const ratingB: number = b.data()!.rating;
     const aWon = m.framesA > m.framesB;
 
-    const deltaA = eloDelta(ratingA, ratingB, aWon);
-    const deltaB = eloDelta(ratingB, ratingA, !aWon);
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const ratedToday = [...ab.docs, ...ba.docs].filter((d) => {
+      const x = d.data();
+      const at = x.confirmedAt?.toMillis?.() ?? 0;
+      return x.status === "confirmed" && x.ratingCapped !== true && at > dayAgo;
+    }).length;
+    const capped = ratedToday >= RATED_RESULTS_PER_PAIR_PER_DAY;
+
+    const deltaA = capped ? 0 : eloDelta(ratingA, ratingB, aWon);
+    const deltaB = capped ? 0 : eloDelta(ratingB, ratingA, !aWon);
 
     tx.update(aRef, {
       rating: ratingA + deltaA,
@@ -97,6 +125,7 @@ export const confirmMatch = onCall(async (request) => {
       status: "confirmed",
       ratingDeltaA: deltaA,
       ratingDeltaB: deltaB,
+      ratingCapped: capped,
       confirmedAt: FieldValue.serverTimestamp(),
     });
   });
@@ -120,7 +149,7 @@ const DISPUTE_REASONS = [
  * enter the score again. The disputed result is kept in `disputes/` for staff
  * (players cannot read it), and the player who entered it is told why.
  */
-export const disputeMatch = onCall(async (request) => {
+export const disputeMatch = onCall(callable, async (request) => {
   const uid = request.auth?.uid;
   const matchId = request.data?.matchId;
   const reason = request.data?.reason;

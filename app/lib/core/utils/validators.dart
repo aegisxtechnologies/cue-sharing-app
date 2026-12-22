@@ -22,6 +22,23 @@ const List<String> kReservedUsernames = [
 
 final RegExp _usernameShape = RegExp(r'^[a-z0-9_]{3,20}$');
 
+/// Whole words a display name may not use, so nobody poses as the CueUp
+/// team. Same pattern as validName() in firebase/firestore.rules.
+final RegExp _officialWords = RegExp(
+  r'^(.*[^a-z])?(cue ?up|admin|administrator|moderator|official|support|staff|pbsa|team cueup)([^a-z].*)?$',
+);
+
+/// The wording for what is wrong with a display name, or null when it is fine.
+String? nameProblem(String input) {
+  final name = input.trim();
+  if (name.isEmpty) return 'Enter your name';
+  if (name.length > 50) return 'Use 50 letters or fewer for your name';
+  if (_officialWords.hasMatch(name.toLowerCase())) {
+    return 'That name looks like the CueUp team. Use your own name.';
+  }
+  return null;
+}
+
 /// The wording for what is wrong with a username, or null when it is fine.
 /// Same rules as `validHandle` in firestore.rules (it is lower-cased first).
 String? usernameProblem(String input) {

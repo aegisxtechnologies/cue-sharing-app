@@ -10,6 +10,18 @@ import 'package:material_ui/material_ui.dart' show Color;
 
 typedef Json = Map<String, dynamic>;
 
+/// How many of each limited action a player can send per day (UTC). Same
+/// numbers as dailyMax() in firebase/firestore.rules.
+const Map<String, int> kDailyLimits = {
+  'challenge': 30,
+  'friendRequest': 40,
+  'post': 30,
+  'comment': 150,
+  'report': 20,
+  'join': 10,
+  'suggestion': 5,
+};
+
 /// The Firebase handles every Firebase repository shares, plus the few helpers
 /// they all need.
 ///
@@ -53,34 +65,65 @@ class FirebaseServices {
   DocumentReference<Json> handleDoc(String handle) =>
       db.collection('handles').doc(handle);
 
-  /// A batch that starts with the cooldown stamp the rules ask for.
+  /// Writes something the rules limit (a challenge, friend request, post,
+  /// comment, report, club join or club suggestion) together with its stamp.
   ///
-  /// Challenges, friend requests, posts, comments and reports are each written
-  /// together with a stamp at `users/{me}/limits/{kind}` that names the one
-  /// document it is for ([ref]). The rules refuse a new stamp until the
-  /// cooldown has passed, which slows spam down. Add the real writes to the
-  /// returned batch and send it with [commitPaced].
-  WriteBatch pacedBatch(String kind, {required String ref}) {
-    final batch = db.batch();
-    batch.set(meDoc.collection('limits').doc(kind), {
-      'at': FieldValue.serverTimestamp(),
-      'ref': ref,
-    });
-    return batch;
-  }
+  /// The stamp at `users/{me}/limits/{kind}` names the one document it is for
+  /// ([ref]) and counts today's sends (UTC). The rules refuse a new stamp
+  /// before the cooldown has passed or past [kDailyLimits]. [writes] adds the
+  /// real writes to the batch.
+  Future<void> paced(
+    String kind, {
+    required String ref,
+    required void Function(WriteBatch batch) writes,
+  }) async {
+    final stampRef = meDoc.collection('limits').doc(kind);
+    final old = (await stampRef.get()).data();
+    final lastAt = asDate(old?['at'])?.toUtc();
+    final now = DateTime.now().toUtc();
+    final sameDay =
+        lastAt != null &&
+        lastAt.year == now.year &&
+        lastAt.month == now.month &&
+        lastAt.day == now.day;
+    final soFar = (old?['count'] as num?)?.toInt() ?? 0;
+    final limit = kDailyLimits[kind] ?? 0;
 
-  /// Sends a [pacedBatch]. A refusal almost always means the cooldown has not
-  /// passed, so say that.
-  Future<void> commitPaced(WriteBatch batch) async {
+    Future<void> send(int count) {
+      final batch = db.batch();
+      batch.set(stampRef, {
+        'at': FieldValue.serverTimestamp(),
+        'ref': ref,
+        'count': count,
+      });
+      writes(batch);
+      return batch.commit();
+    }
+
+    final count = sameDay ? soFar + 1 : 1;
+    if (count > limit) {
+      throw const AppException(
+        'You’ve reached today’s limit for this. Try again tomorrow.',
+      );
+    }
     try {
-      await batch.commit();
+      await send(count);
     } on FirebaseException catch (e) {
-      if (e.code == 'permission-denied') {
-        throw const AppException(
-          'That did not go through. Wait a few seconds and try again.',
-        );
+      if (e.code != 'permission-denied') rethrow;
+      // The phone's clock may disagree with the server about the day. Try the
+      // other count once before giving up.
+      final other = sameDay ? 1 : soFar + 1;
+      if (old != null && other != count && other <= limit) {
+        try {
+          await send(other);
+          return;
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied') rethrow;
+        }
       }
-      rethrow;
+      throw const AppException(
+        'That did not go through. Wait a few seconds and try again.',
+      );
     }
   }
 

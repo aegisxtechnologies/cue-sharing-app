@@ -5,7 +5,7 @@
     "start": "firebase emulators:start --project demo-cueup --config ../firebase.json --only auth,firestore,functions",
     "dev": "node dev.mjs",
     "seed": "node seed.mjs",
-    "emulators": "firebase emulators:exec --project demo-cueup --config ../firebase.json --only auth,firestore,functions \"node --test emulator.test.mjs\""
+    "emulators": "firebase emulators:exec --project demo-cueup --config ../firebase.json --only auth,firestore,functions,storage \"node --test emulator.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^4.0.0",

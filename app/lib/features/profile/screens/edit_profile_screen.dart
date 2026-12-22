@@ -57,6 +57,14 @@ class _EditProfileFormState extends ConsumerState<_EditProfileForm> {
 
   Future<void> _save() async {
     final router = GoRouter.of(context);
+    final name = _name.text.trim().isEmpty ? widget.me.name : _name.text.trim();
+    if (name != widget.me.name) {
+      final badName = nameProblem(name);
+      if (badName != null) {
+        showCueToast(badName);
+        return;
+      }
+    }
     final handle = _handle.text.trim().isEmpty
         ? widget.me.handle
         : _handle.text.trim().toLowerCase();
@@ -78,11 +86,7 @@ class _EditProfileFormState extends ConsumerState<_EditProfileForm> {
     }
     await ref
         .read(profileActionsProvider)
-        .save(
-          name: _name.text.trim().isEmpty ? widget.me.name : _name.text.trim(),
-          handle: handle,
-          city: _city,
-        );
+        .save(name: name, handle: handle, city: _city);
     if (router.canPop()) router.pop();
     showCueToast('Profile saved');
   }

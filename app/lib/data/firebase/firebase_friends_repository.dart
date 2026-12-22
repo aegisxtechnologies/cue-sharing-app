@@ -146,14 +146,16 @@ class FirebaseFriendsRepository implements FriendsRepository {
   Future<void> sendRequest(String personId) async {
     final other = _fb.toUid(personId);
     final id = _fb.friendshipId(_fb.uid, other);
-    final batch = _fb.pacedBatch('friendRequest', ref: id);
-    batch.set(_friendships.doc(id), {
-      'userA': _fb.uid,
-      'userB': other,
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    await _fb.commitPaced(batch);
+    await _fb.paced(
+      'friendRequest',
+      ref: id,
+      writes: (batch) => batch.set(_friendships.doc(id), {
+        'userA': _fb.uid,
+        'userB': other,
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 
   @override
@@ -177,6 +179,7 @@ class FirebaseFriendsRepository implements FriendsRepository {
   Future<void> block(String personId) async {
     final other = _fb.toUid(personId);
     await _blocked.doc(other).set({'at': FieldValue.serverTimestamp()});
+    // (The `at` stamp must be the server's time: see firestore.rules.)
     // Blocking also ends the friendship or a pending request. When there is
     // none, the rules cannot read the missing document and refuse the delete.
     // That is fine: there was nothing to remove.

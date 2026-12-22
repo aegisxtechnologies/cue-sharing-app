@@ -174,13 +174,15 @@ class FirebaseFeedRepository implements FeedRepository {
   @override
   Future<void> addComment(String postId, String text) {
     final ref = _posts.doc(postId).collection('comments').doc();
-    final batch = _fb.pacedBatch('comment', ref: ref.id);
-    batch.set(ref, {
-      'byId': _fb.uid,
-      'text': text,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return _fb.commitPaced(batch);
+    return _fb.paced(
+      'comment',
+      ref: ref.id,
+      writes: (batch) => batch.set(ref, {
+        'byId': _fb.uid,
+        'text': text,
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 
   @override
@@ -210,22 +212,28 @@ class FirebaseFeedRepository implements FeedRepository {
       // post once.
       final clubs = (await _myClubIds()).take(_maxClubCopies).toList();
       if (clubs.isNotEmpty) {
-        final batch = _fb.pacedBatch('post', ref: id);
-        for (var i = 0; i < clubs.length; i++) {
-          batch.set(_posts.doc('${id}_$i'), {
-            ...body(PostAudience.clubs),
-            'clubId': clubs[i],
-            'groupId': id,
-          });
-        }
-        await _fb.commitPaced(batch);
+        await _fb.paced(
+          'post',
+          ref: id,
+          writes: (batch) {
+            for (var i = 0; i < clubs.length; i++) {
+              batch.set(_posts.doc('${id}_$i'), {
+                ...body(PostAudience.clubs),
+                'clubId': clubs[i],
+                'groupId': id,
+              });
+            }
+          },
+        );
         return;
       }
       // Not in any club yet: the post goes to friends only.
     }
-    final batch = _fb.pacedBatch('post', ref: id);
-    batch.set(_posts.doc(id), body(PostAudience.friends));
-    await _fb.commitPaced(batch);
+    await _fb.paced(
+      'post',
+      ref: id,
+      writes: (batch) => batch.set(_posts.doc(id), body(PostAudience.friends)),
+    );
   }
 
   @override
@@ -235,22 +243,24 @@ class FirebaseFeedRepository implements FeedRepository {
     if (m == null) throw StateError('No such match.');
     final iAmA = m['playerA'] == _fb.uid;
     final ref = _posts.doc();
-    final batch = _fb.pacedBatch('post', ref: ref.id);
-    batch.set(ref, {
-      'authorId': _fb.uid,
-      'kind': PostKind.result.name,
-      'text': '',
-      'opponentId': iAmA ? m['playerB'] : m['playerA'],
-      'scoreMine': iAmA ? m['framesA'] : m['framesB'],
-      'scoreTheirs': iAmA ? m['framesB'] : m['framesA'],
-      'format': m['format'],
-      'highBreak': m['highBreak'] ?? 0,
-      'clubId': m['clubId'],
-      'matchId': matchId,
-      'audience': PostAudience.friends.name,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    await _fb.commitPaced(batch);
+    await _fb.paced(
+      'post',
+      ref: ref.id,
+      writes: (batch) => batch.set(ref, {
+        'authorId': _fb.uid,
+        'kind': PostKind.result.name,
+        'text': '',
+        'opponentId': iAmA ? m['playerB'] : m['playerA'],
+        'scoreMine': iAmA ? m['framesA'] : m['framesB'],
+        'scoreTheirs': iAmA ? m['framesB'] : m['framesA'],
+        'format': m['format'],
+        'highBreak': m['highBreak'] ?? 0,
+        'clubId': m['clubId'],
+        'matchId': matchId,
+        'audience': PostAudience.friends.name,
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 
   @override
@@ -263,14 +273,16 @@ class FirebaseFeedRepository implements FeedRepository {
   @override
   Future<void> report({required String targetId, required String reason}) {
     final ref = _fb.db.collection('reports').doc();
-    final batch = _fb.pacedBatch('report', ref: ref.id);
-    batch.set(ref, {
-      'reporterId': _fb.uid,
-      'targetId': targetId == Person.meId ? _fb.uid : targetId,
-      'reason': _reasonKey(reason),
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return _fb.commitPaced(batch);
+    return _fb.paced(
+      'report',
+      ref: ref.id,
+      writes: (batch) => batch.set(ref, {
+        'reporterId': _fb.uid,
+        'targetId': targetId == Person.meId ? _fb.uid : targetId,
+        'reason': _reasonKey(reason),
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 }
 

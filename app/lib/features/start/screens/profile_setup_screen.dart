@@ -49,8 +49,9 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         CueButton(
           label: 'Continue',
           onPressed: () async {
-            if (reg.name.trim().isEmpty) {
-              showCueToast('Enter your name');
+            final badName = nameProblem(reg.name);
+            if (badName != null) {
+              showCueToast(badName);
               return;
             }
             final problem = usernameProblem(reg.handle);

@@ -85,6 +85,12 @@ Only you can do these steps (they need your Google account):
 
 ## Known limits (fix before launch)
 
-- Club posts are saved once per club and visible to its members. Joining a club is open to everyone, so a club post is effectively public to anyone who joins.
+- Club posts are saved once per club and visible to its members. Anyone can join a club (up to 10 joins a day), so a club post is visible to anyone who joins that club.
+- Spam limits: every challenge, friend request, post, comment, report, club join and club suggestion has a cooldown and a daily maximum (see `dailyMax` in `firestore.rules`).
+- Rating farming: only the first 3 confirmed results between the same two players in 24 hours move their ratings (`confirmMatch`). Someone with many fake accounts can still farm; that needs identity checks.
+
+## Release signing
+
+`app/android/key.properties` and `app/android/upload-keystore.jks` hold the Play upload key. Neither is in git. Back both up somewhere safe (a password manager or an encrypted drive). Without them you cannot publish updates until Google resets your upload key. Their SHA-1 and SHA-256 are registered in Firebase. When Play App Signing is on, also add the Play signing key's fingerprints (Play Console, App integrity).
 - Push notifications (Cloud Messaging) are not wired up yet. In-app notifications are.
 - Profile photos are not wired up yet (the Storage rules are ready).

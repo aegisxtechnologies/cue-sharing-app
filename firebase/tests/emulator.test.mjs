@@ -14,12 +14,14 @@ import {
 } from "@firebase/rules-unit-testing";
 import firebase from "firebase/compat/app";
 import "firebase/compat/firestore";
+import "firebase/compat/storage";
 
 // The server's clock, the way the app stamps every document.
 const now = () => firebase.firestore.FieldValue.serverTimestamp();
 
 const PROJECT = "demo-cueup";
 const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+const storageRules = readFileSync(new URL("../storage.rules", import.meta.url), "utf8");
 
 let env;
 
@@ -27,6 +29,7 @@ before(async () => {
   env = await initializeTestEnvironment({
     projectId: PROJECT,
     firestore: { rules, host: "127.0.0.1", port: 8080 },
+    storage: { rules: storageRules, host: "127.0.0.1", port: 9199 },
   });
 });
 
@@ -56,23 +59,40 @@ function createProfile(db, uid, overrides = {}) {
   return batch.commit();
 }
 
-// A write sent together with the cooldown stamp the rules ask for. `ref` is
-// the id of the document the stamp is for (the last part of the first path).
-function paced(db, uid, kind, writes, ref = writes[0][0].split("/").pop()) {
+const sameUtcDay = (a, b) =>
+  a.getUTCFullYear() === b.getUTCFullYear() &&
+  a.getUTCMonth() === b.getUTCMonth() &&
+  a.getUTCDate() === b.getUTCDate();
+
+// The count the app would put on the next stamp: one more than today's, or 1.
+async function nextCount(uid, kind) {
+  let count = 1;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const s = (await ctx.firestore().doc(`users/${uid}/limits/${kind}`).get()).data();
+    if (s && sameUtcDay(s.at.toDate(), new Date())) count = (s.count ?? 0) + 1;
+  });
+  return count;
+}
+
+// A write sent together with the cooldown stamp the rules ask for, the way
+// the app sends it. `ref` is the id of the document the stamp is for (the
+// last part of the first path).
+async function paced(db, uid, kind, writes, ref = writes[0][0].split("/").pop()) {
+  const count = await nextCount(uid, kind);
   const batch = db.batch();
-  batch.set(db.doc(`users/${uid}/limits/${kind}`), { at: now(), ref });
+  batch.set(db.doc(`users/${uid}/limits/${kind}`), { at: now(), ref, count });
   for (const [path, data] of writes) batch.set(db.doc(path), data);
   return batch.commit();
 }
 
-// Pretends the player's last action of this kind was a minute ago, so the
-// cooldown is over and a test can check something else.
-async function cooledDown(uid, kind) {
+// Pretends the player's last action of this kind was `seconds` ago (a minute
+// by default), so the cooldown is over and a test can check something else.
+async function cooledDown(uid, kind, { seconds = 60, count } = {}) {
   await env.withSecurityRulesDisabled(async (ctx) => {
     await ctx
       .firestore()
       .doc(`users/${uid}/limits/${kind}`)
-      .set({ at: new Date(Date.now() - 60_000), ref: "old" });
+      .set({ at: new Date(Date.now() - seconds * 1000), ref: "old", ...(count ? { count } : {}) });
   });
 }
 
@@ -258,13 +278,13 @@ test("spam is slowed down: one document per stamp, and a cooldown between stamps
   await assertFails(paced(spam, "spam", "challenge", [["challenges/c1", challenge("target1")]], "c2"));
   // One stamp, two challenges in one batch (a burst): refused.
   const burst = spam.batch();
-  burst.set(spam.doc("users/spam/limits/challenge"), { at: now(), ref: "c1" });
+  burst.set(spam.doc("users/spam/limits/challenge"), { at: now(), ref: "c1", count: 1 });
   burst.set(spam.doc("challenges/c1"), challenge("target1"));
   burst.set(spam.doc("challenges/c2"), challenge("target2"));
   await assertFails(burst.commit());
   // A stamp with a made-up time (to look old, or far in the future): refused.
   const backdated = spam.batch();
-  backdated.set(spam.doc("users/spam/limits/challenge"), { at: new Date(2000, 0, 1), ref: "c1" });
+  backdated.set(spam.doc("users/spam/limits/challenge"), { at: new Date(2000, 0, 1), ref: "c1", count: 1 });
   backdated.set(spam.doc("challenges/c1"), challenge("target1"));
   await assertFails(backdated.commit());
 
@@ -613,9 +633,149 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
   await env.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().doc("clubs/c1").set({ name: "Club 1" });
   });
-  await assertSucceeds(as("pat").doc("clubs/c1/members/pat").set({ at: new Date() }));
-  await assertFails(as("pat").doc("clubs/fake/members/pat").set({ at: new Date() }));
-  await assertFails(as("pat").doc("clubs/c1/members/oli").set({ at: new Date() }));
+  const join = (who, path, ref) => send(as(who), who, "join", [[path, { at: new Date() }]], ref);
+  await assertSucceeds(join("pat", "clubs/c1/members/pat", "c1"));
+  await assertFails(join("pat", "clubs/fake/members/pat", "fake"));
+  await assertFails(join("pat", "clubs/c1/members/oli", "c1"));
+  // Joining without a stamp is refused (joins are limited per day).
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("clubs/c2").set({ name: "Club 2" });
+  });
+  await assertFails(as("pat").doc("clubs/c2/members/pat").set({ at: new Date() }));
+});
+
+test("each kind of action has a daily maximum, and the count cannot be faked", async () => {
+  const max = env.authenticatedContext("maxed").firestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/maxed-target/private/settings").set({ challengeAudience: "anyone" });
+  });
+  const challenge = () => ({
+    fromId: "maxed", toId: "maxed-target", format: "15 reds", frames: 3, clubId: "1",
+    when: "Tonight", message: "", status: "pending", createdAt: now(),
+  });
+  const sendWithCount = (id, count) => {
+    const batch = max.batch();
+    batch.set(max.doc("users/maxed/limits/challenge"), { at: now(), ref: id, count });
+    batch.set(max.doc(`challenges/${id}`), challenge());
+    return batch.commit();
+  };
+  // 29 already today (20 seconds ago, so the cooldown is over): number 30 is fine.
+  await cooledDown("maxed", "challenge", { seconds: 20, count: 29 });
+  await assertSucceeds(sendWithCount("m30", 30));
+  // 30 today: the 31st is refused, even after the cooldown.
+  await cooledDown("maxed", "challenge", { seconds: 20, count: 30 });
+  await assertFails(sendWithCount("m31", 31));
+  // Claiming it is a new day (count 1) or skipping numbers does not work.
+  await assertFails(sendWithCount("m31", 1));
+  await assertFails(sendWithCount("m31", 12));
+  // A new stamp must start at 1.
+  const fresh = env.authenticatedContext("fresh").firestore();
+  await assertFails(fresh.doc("users/fresh/limits/post").set({ at: now(), ref: "p", count: 5 }));
+  // Club suggestions are limited too, and checked.
+  const suggest = (id, data) => send(max, "maxed", "suggestion", [[`clubSuggestions/${id}`, data]]);
+  const good = { suggestedBy: "maxed", name: "New club", area: "DHA", city: "Karachi", ownerPhone: "", createdAt: now() };
+  await assertSucceeds(suggest("s1", good));
+  await assertFails(suggest("s2", { ...good, suggestedBy: "someone-else" }));
+  await assertFails(suggest("s3", { ...good, name: "x".repeat(81) }));
+  await assertFails(max.doc("clubSuggestions/s4").set(good)); // no stamp
+});
+
+test("display names cannot pose as the CueUp team", async () => {
+  const as = (uid) => env.authenticatedContext(uid).firestore();
+  const named = (name, handle) => ({ name, nameLower: name.toLowerCase(), handle });
+  for (const [i, name] of ["CueUp Support", "Cue Up", "Admin Ali", "Official PBSA", "Moderator", "Ali (staff)"].entries()) {
+    await assertFails(createProfile(as(`imp${i}`), `imp${i}`, named(name, `imp_user${i}`)));
+  }
+  // Ordinary names that only contain those letters are fine.
+  await assertSucceeds(createProfile(as("adm"), "adm", named("Adminah Khan", "adminah_k")));
+  // Renaming to an official-looking name is refused too.
+  await assertFails(as("adm").doc("users/adm").update({ name: "CueUp", nameLower: "cueup" }));
+  await assertSucceeds(as("adm").doc("users/adm").update({ city: "Quetta" }));
+});
+
+test("a username in use cannot be let go of", async () => {
+  const own = env.authenticatedContext("owner1").firestore();
+  await createProfile(own, "owner1", { name: "Owner", nameLower: "owner", handle: "owner_one" });
+  // Deleting the claim while the profile still shows it would let someone copy it.
+  await assertFails(own.doc("handles/owner_one").delete());
+});
+
+test("private settings, notifications, blocked and hidden lists are the owner's alone", async () => {
+  const sam = env.authenticatedContext("sam2").firestore();
+  const eve = env.authenticatedContext("eve2").firestore();
+  // Settings: only known fields and values, only the settings document.
+  await assertSucceeds(sam.doc("users/sam2/private/settings").set({ challengeAudience: "anyone" }));
+  await assertSucceeds(
+    sam.doc("users/sam2/private/settings").set({ notifications: { challenges: false, results: true } }, { merge: true }),
+  );
+  await assertFails(sam.doc("users/sam2/private/settings").set({ challengeAudience: "everyone" }));
+  await assertFails(sam.doc("users/sam2/private/settings").set({ isAdmin: true }));
+  await assertFails(sam.doc("users/sam2/private/settings").set({ notifications: { junk: "x".repeat(1000) } }));
+  await assertFails(sam.doc("users/sam2/private/other").set({ challengeAudience: "anyone" }));
+  await assertFails(sam.doc("users/sam2/private/settings").delete());
+  await assertFails(eve.doc("users/sam2/private/settings").set({ challengeAudience: "anyone" }));
+  await assertFails(eve.doc("users/sam2/private/settings").get());
+
+  // Notifications: the owner can only mark one read.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/sam2/notifications/n1").set({ text: " hi", read: false });
+  });
+  await assertFails(sam.doc("users/sam2/notifications/n1").update({ text: " sent you money" }));
+  await assertFails(sam.doc("users/sam2/notifications/n2").set({ text: " fake", read: false }));
+  await assertFails(eve.doc("users/sam2/notifications/n1").get());
+  await assertFails(eve.doc("users/sam2/notifications/n1").update({ read: true }));
+  await assertSucceeds(sam.doc("users/sam2/notifications/n1").update({ read: true }));
+  await assertFails(sam.doc("users/sam2/notifications/n1").update({ read: false }));
+  await assertFails(sam.doc("users/sam2/notifications/n1").delete());
+
+  // Blocked and hidden lists.
+  await assertSucceeds(sam.doc("users/sam2/blocked/eve2").set({ at: now() }));
+  await assertFails(sam.doc("users/sam2/blocked/sam2").set({ at: now() })); // yourself
+  await assertFails(sam.doc("users/sam2/blocked/x1").set({ at: new Date(2000, 0, 1) })); // own clock
+  await assertFails(sam.doc("users/sam2/blocked/x2").set({ at: now(), note: "x" }));
+  await assertFails(eve.doc("users/sam2/blocked/eve2").delete()); // undoing someone's block
+  await assertFails(eve.doc("users/sam2/blocked/eve2").get());
+  await assertSucceeds(sam.doc("users/sam2/hidden/p1").set({ at: now() }));
+  await assertFails(eve.doc("users/sam2/hidden/p2").set({ at: now() }));
+  await assertFails(eve.doc("users/sam2/hidden/p1").get());
+});
+
+test("a text post cannot carry a score to pass for a result", async () => {
+  const tom = env.authenticatedContext("tom").firestore();
+  const fake = {
+    authorId: "tom", kind: "text", text: "won!", audience: "friends", createdAt: now(),
+    opponentId: "someone", scoreMine: 5, scoreTheirs: 0,
+  };
+  await assertFails(send(tom, "tom", "post", [["posts/tf1", fake]]));
+  await assertFails(send(tom, "tom", "post", [["posts/tf2", { ...fake, kind: "breakScore", breakValue: 147 }]]));
+});
+
+// --- Cloud Storage (profile photos) ----------------------------------------
+
+const upload = (task) => new Promise((resolve, reject) => task.then(resolve, reject));
+
+test("profile photos: owner only, small images only, no SVG", async () => {
+  const store = (uid) => env.authenticatedContext(uid).storage();
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  await assertSucceeds(upload(store("pia").ref("avatars/pia/me.jpg").put(bytes, { contentType: "image/jpeg" })));
+  await assertSucceeds(store("quinn").ref("avatars/pia/me.jpg").getMetadata()); // others can see it
+  await assertFails(env.unauthenticatedContext().storage().ref("avatars/pia/me.jpg").getMetadata());
+  // Not into someone else's folder, and nobody else can remove it.
+  await assertFails(upload(store("quinn").ref("avatars/pia/x.jpg").put(bytes, { contentType: "image/jpeg" })));
+  await assertFails(store("quinn").ref("avatars/pia/me.jpg").delete());
+  // SVG can carry scripts; anything but JPEG, PNG and WebP is refused.
+  await assertFails(upload(store("pia").ref("avatars/pia/me.svg").put(bytes, { contentType: "image/svg+xml" })));
+  await assertFails(upload(store("pia").ref("avatars/pia/me.jpg").put(bytes, { contentType: "image/svg+xml" })));
+  await assertFails(upload(store("pia").ref("avatars/pia/notes.txt").put(bytes, { contentType: "text/plain" })));
+  // Odd file names and big files are refused.
+  await assertFails(upload(store("pia").ref("avatars/pia/../../x.jpg").put(bytes, { contentType: "image/jpeg" })));
+  await assertFails(upload(store("pia").ref("avatars/pia/" + "a".repeat(60) + ".jpg").put(bytes, { contentType: "image/jpeg" })));
+  const big = new Uint8Array(2 * 1024 * 1024 + 10);
+  await assertFails(upload(store("pia").ref("avatars/pia/big.jpg").put(big, { contentType: "image/jpeg" })));
+  // Nothing outside avatars/.
+  await assertFails(upload(store("pia").ref("other/pia.jpg").put(bytes, { contentType: "image/jpeg" })));
+  // The owner can remove their own photo.
+  await assertSucceeds(store("pia").ref("avatars/pia/me.jpg").delete());
 });
 
 // --- Cloud Functions (needs the functions emulator on :5001) ---------------
@@ -682,6 +842,40 @@ test("confirmMatch: only the opponent confirms, and the rating moves once", asyn
   // Confirming again changes nothing.
   const again = await call(bob.token, "confirmMatch", { matchId: "flow" });
   assert.equal(again.status, 400);
+});
+
+test("confirmMatch: after 3 rated results in a day, the same pair stops moving ratings", async () => {
+  const una = await signUp("farm-una");
+  const vic = await signUp("farm-vic");
+  const recent = new Date(Date.now() - 60 * 60 * 1000);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${una.uid}`).set(profile({ name: "Una" }));
+    await db.doc(`users/${vic.uid}`).set(profile({ name: "Vic" }));
+    // Three rated results today already (in both orders).
+    for (const [i, [a, b]] of [[una, vic], [vic, una], [una, vic]].entries()) {
+      await db.doc(`matches/farm${i}`).set({
+        playerA: a.uid, playerB: b.uid, framesA: 1, framesB: 0, enteredBy: a.uid,
+        status: "confirmed", ratingDeltaA: 12, ratingDeltaB: -12, confirmedAt: recent,
+      });
+    }
+    await db.doc("matches/farm3").set({
+      playerA: una.uid, playerB: vic.uid, framesA: 1, framesB: 0, enteredBy: una.uid,
+      status: "awaitingConfirm",
+    });
+  });
+  const ok = await call(vic.token, "confirmMatch", { matchId: "farm3" });
+  assert.equal(ok.status, 200);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const m = (await db.doc("matches/farm3").get()).data();
+    assert.equal(m.status, "confirmed");
+    assert.equal(m.ratingCapped, true);
+    assert.equal(m.ratingDeltaA, 0);
+    const u = (await db.doc(`users/${una.uid}`).get()).data();
+    assert.equal(u.rating, 1200); // unchanged
+    assert.equal(u.wins, 1); // the win still counts
+  });
 });
 
 test("disputeMatch takes the result back, keeps a record and leaves ratings alone", async () => {

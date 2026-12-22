@@ -61,16 +61,37 @@ service cloud.firestore {
     // Slowing down spam ------------------------------------------------------
     //
     // A rule cannot count writes, so every challenge, friend request, post,
-    // comment and report is written in the same batch as a "stamp" at
-    // users/{me}/limits/{kind}. The stamp holds the time (always the server's)
-    // and the id of the one document it was made for. The stamp itself can only
-    // be replaced after a cooldown, so the next action has to wait.
+    // comment, report, club join and club suggestion is written in the same
+    // batch as a "stamp" at users/{me}/limits/{kind}. The stamp holds the time
+    // (always the server's), the id of the one document it was made for, and
+    // how many of these the player has sent today (UTC). The stamp can only be
+    // replaced after a cooldown, and the count cannot pass a daily maximum.
     function cooldownSeconds(kind) {
       return kind == 'challenge' ? 15
         : kind == 'post' ? 10
         : kind == 'report' ? 10
+        : kind == 'suggestion' ? 30
         : kind == 'friendRequest' ? 5
+        : kind == 'join' ? 0
         : 3;
+    }
+
+    // Same numbers as kDailyLimits in app/lib/data/firebase/firebase_services.dart.
+    function dailyMax(kind) {
+      return kind == 'challenge' ? 30
+        : kind == 'friendRequest' ? 40
+        : kind == 'post' ? 30
+        : kind == 'comment' ? 150
+        : kind == 'report' ? 20
+        : kind == 'join' ? 10
+        : kind == 'suggestion' ? 5
+        : 0;
+    }
+
+    // The count the new stamp must carry: one more than before on the same
+    // UTC day, or 1 on a new day.
+    function nextCount(old) {
+      return old.at.date() == request.time.date() ? old.get('count', 0) + 1 : 1;
     }
 
     // True when this very request also writes a fresh stamp for `id`.
@@ -98,6 +119,14 @@ service cloud.firestore {
         && h.matches('[a-z0-9_]{3,20}')
         && !(h in ['cue', 'cueup', 'admin', 'support', 'official', 'pbsa',
                    'staff', 'help', 'moderator']);
+    }
+
+    // A display name may not pose as the CueUp team: no whole word like
+    // "CueUp", "admin" or "support" (checked on the lower-case copy). Same
+    // list as nameProblem() in app/lib/core/utils/validators.dart.
+    function validName(nameLower) {
+      return !nameLower.matches(
+        '(.*[^a-z])?(cue ?up|admin|administrator|moderator|official|support|staff|pbsa|team cueup)([^a-z].*)?');
     }
 
     // One friendship document per pair, named after the two uids in order.
@@ -189,6 +218,7 @@ service cloud.firestore {
         && stampedNowIfSet('createdAt')
         && validProfile(incoming())
         && validHandle(incoming().handle)
+        && validName(incoming().nameLower)
         && getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.uid == uid;
 
       // Profile edits touch the profile fields only. The rating and the
@@ -198,6 +228,8 @@ service cloud.firestore {
       allow update: if isMe(uid)
         && changesOnly(['name', 'nameLower', 'handle', 'city', 'photoUrl'])
         && validProfile(incoming())
+        && (incoming().nameLower == resource.data.get('nameLower', '')
+            || validName(incoming().nameLower))
         && (incoming().handle == resource.data.handle
             || (validHandle(incoming().handle)
                 && getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.uid == uid
@@ -210,7 +242,10 @@ service cloud.firestore {
         allow create, update: if isMe(uid)
           && docId == 'settings'
           && keysOnly(['notifications', 'challengeAudience', 'followedPros'])
-          && (!('notifications' in incoming()) || incoming().notifications is map)
+          && (!('notifications' in incoming())
+              || (incoming().notifications is map
+                  && incoming().notifications.keys().hasOnly(
+                    ['challenges', 'results', 'friends', 'shabash'])))
           && (!('challengeAudience' in incoming())
               || incoming().challengeAudience in ['friends', 'anyone'])
           && (!('followedPros' in incoming())
@@ -222,16 +257,21 @@ service cloud.firestore {
       match /limits/{kind} {
         allow read: if isMe(uid);
         allow create: if isMe(uid)
-          && kind in ['challenge', 'friendRequest', 'post', 'comment', 'report']
-          && keysOnly(['at', 'ref'])
-          && incoming().at == request.time
-          && text(incoming().ref, 1, 128);
-        // Replacing the stamp is the cooldown: not before it has passed.
-        allow update: if isMe(uid)
-          && keysOnly(['at', 'ref'])
+          && kind in ['challenge', 'friendRequest', 'post', 'comment', 'report',
+                      'join', 'suggestion']
+          && keysOnly(['at', 'ref', 'count'])
           && incoming().at == request.time
           && text(incoming().ref, 1, 128)
-          && request.time > resource.data.at + duration.value(cooldownSeconds(kind), 's');
+          && incoming().count == 1;
+        // Replacing the stamp is the cooldown: not before it has passed, and
+        // not past today's maximum.
+        allow update: if isMe(uid)
+          && keysOnly(['at', 'ref', 'count'])
+          && incoming().at == request.time
+          && text(incoming().ref, 1, 128)
+          && request.time > resource.data.at + duration.value(cooldownSeconds(kind), 's')
+          && incoming().count == nextCount(resource.data)
+          && incoming().count <= dailyMax(kind);
         allow delete: if false;
       }
 
@@ -247,13 +287,16 @@ service cloud.firestore {
         allow read, delete: if isMe(uid);
         allow create, update: if isMe(uid)
           && otherUid != uid
-          && keysOnly(['at']);
+          && keysOnly(['at'])
+          && stampedNow('at');
       }
 
       // Posts this player chose to hide from their own feed.
       match /hidden/{postId} {
         allow read, delete: if isMe(uid);
-        allow create, update: if isMe(uid) && keysOnly(['at']);
+        allow create, update: if isMe(uid)
+          && keysOnly(['at'])
+          && stampedNow('at');
       }
     }
 
@@ -272,7 +315,11 @@ service cloud.firestore {
         && keysOnly(['uid'])
         && incoming().uid == request.auth.uid
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.handle == handle;
-      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      // Letting go of a username is only allowed together with moving to
+      // another one, so a username in use is never free for someone else.
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.handle != handle;
       allow list: if false;
     }
 
@@ -439,7 +486,11 @@ service cloud.firestore {
         // A "My clubs" post must name a club the author belongs to.
         && (p.get('audience', 'friends') != 'clubs'
             || (p.get('clubId', null) is string && isClubMember(p.clubId)))
-        && (p.kind != 'result' || (p.matchId is string && validResultPost(p)));
+        && (p.kind != 'result' || (p.matchId is string && validResultPost(p)))
+        // Only a result post carries a score, so a text post cannot pass for one.
+        && (p.kind == 'result'
+            || !p.keys().hasAny(['opponentId', 'scoreMine', 'scoreTheirs',
+                                 'format', 'highBreak', 'matchId']));
     }
 
     match /posts/{id} {
@@ -506,9 +557,12 @@ service cloud.firestore {
       // A player joins or leaves a real club, for themselves only.
       match /members/{uid} {
         allow read: if signedIn();
+        // Joining is limited per day, so nobody can join every club to read
+        // all "My clubs" posts.
         allow create: if isMe(uid)
           && keysOnly(['at'])
-          && exists(/databases/$(database)/documents/clubs/$(id));
+          && exists(/databases/$(database)/documents/clubs/$(id))
+          && paced('join', id);
         allow update: if false;
         allow delete: if isMe(uid);
       }
@@ -522,7 +576,8 @@ service cloud.firestore {
         && text(incoming().area, 0, 80)
         && text(incoming().city, 0, 40)
         && text(incoming().ownerPhone, 0, 20)
-        && stampedNowIfSet('createdAt');
+        && stampedNowIfSet('createdAt')
+        && paced('suggestion', id);
       allow read, update, delete: if false;
     }
 

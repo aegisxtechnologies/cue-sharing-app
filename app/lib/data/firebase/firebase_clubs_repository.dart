@@ -47,7 +47,12 @@ class FirebaseClubsRepository implements ClubsRepository {
     if ((await ref.get()).exists) {
       await ref.delete();
     } else {
-      await ref.set({'at': FieldValue.serverTimestamp()});
+      // Joins are limited per day (see firestore.rules).
+      await _fb.paced(
+        'join',
+        ref: clubId,
+        writes: (batch) => batch.set(ref, {'at': FieldValue.serverTimestamp()}),
+      );
     }
   }
 
@@ -60,13 +65,18 @@ class FirebaseClubsRepository implements ClubsRepository {
   }) {
     // The owner's phone number goes to staff only. Nothing in the app reads
     // this collection back.
-    return _fb.db.collection('clubSuggestions').add({
-      'suggestedBy': _fb.uid,
-      'name': name,
-      'area': area,
-      'city': city,
-      'ownerPhone': ownerPhone,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    final doc = _fb.db.collection('clubSuggestions').doc();
+    return _fb.paced(
+      'suggestion',
+      ref: doc.id,
+      writes: (batch) => batch.set(doc, {
+        'suggestedBy': _fb.uid,
+        'name': name,
+        'area': area,
+        'city': city,
+        'ownerPhone': ownerPhone,
+        'createdAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 }
