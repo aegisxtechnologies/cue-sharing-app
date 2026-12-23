@@ -93,6 +93,17 @@ class PlayerStats {
 class HeadToHead {
   const HeadToHead(this.won, this.lost);
 
+  /// From confirmed matches only.
+  factory HeadToHead.from(Iterable<MatchRecord> matches, String opponentId) {
+    final games = matches.where(
+      (m) => m.isConfirmed && m.opponentId == opponentId,
+    );
+    return HeadToHead(
+      games.where((m) => m.won).length,
+      games.where((m) => !m.won).length,
+    );
+  }
+
   final int won;
   final int lost;
 

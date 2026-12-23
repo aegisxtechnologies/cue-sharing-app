@@ -206,6 +206,7 @@ test("a player cannot change their own rating", async () => {
   await assertSucceeds(db.doc("users/bob").update({ name: "Bobby", nameLower: "bobby" }));
   await assertFails(db.doc("users/bob").update({ rating: 2000 }));
   await assertFails(db.doc("users/bob").update({ wins: 99 }));
+  await assertFails(db.doc("users/bob").update({ bestBreak: 147 }));
   await assertFails(db.doc("users/bob").update({ verified: true }));
   await assertSucceeds(db.doc("users/bob").update({ city: "Karachi" }));
 });
@@ -559,8 +560,8 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     // Nat and Oli are in club c1. Quin is Nat's friend only. Pat is a stranger.
-    await db.doc("clubs/c1/members/nat").set({ at: new Date() });
-    await db.doc("clubs/c1/members/oli").set({ at: new Date() });
+    await db.doc("clubs/c1/members/nat").set({ at: new Date(), uid: "nat" });
+    await db.doc("clubs/c1/members/oli").set({ at: new Date(), uid: "oli" });
     await db.doc("friendships/nat_quin").set({ userA: "nat", userB: "quin", status: "accepted" });
     const post = { authorId: "nat", text: "club night", createdAt: new Date() };
     await db.doc("posts/cp1").set({ ...post, audience: "clubs", clubId: "c1", groupId: "g1" });
@@ -633,10 +634,26 @@ test("a My clubs post is seen by club members and friends, nobody else", async (
   await env.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().doc("clubs/c1").set({ name: "Club 1" });
   });
-  const join = (who, path, ref) => send(as(who), who, "join", [[path, { at: new Date() }]], ref);
+  const join = (who, path, ref, body = { at: new Date(), uid: path.split("/").pop() }) =>
+    send(as(who), who, "join", [[path, body]], ref);
+  // A membership must name the player (the app finds a player's clubs by it).
+  await assertFails(join("pat", "clubs/c1/members/pat", "c1", { at: new Date() }));
+  await assertFails(join("pat", "clubs/c1/members/pat", "c1", { at: new Date(), uid: "oli" }));
   await assertSucceeds(join("pat", "clubs/c1/members/pat", "c1"));
   await assertFails(join("pat", "clubs/fake/members/pat", "fake"));
   await assertFails(join("pat", "clubs/c1/members/oli", "c1"));
+  // A player lists their own memberships across clubs, nobody else's.
+  const patDb = as("pat");
+  const patClubs = await assertSucceeds(
+    patDb.collectionGroup("members").where("uid", "==", "pat").get(),
+  );
+  assert.deepEqual(patClubs.docs.map((d) => d.ref.parent.parent.id), ["c1"]);
+  await assertFails(patDb.collectionGroup("members").where("uid", "==", "oli").get());
+  await assertFails(patDb.collectionGroup("members").get());
+  // The club screen checks which friends are members.
+  await assertSucceeds(
+    patDb.collection("clubs/c1/members").where("__name__", "in", ["oli", "pat"]).get(),
+  );
   // Joining without a stamp is refused (joins are limited per day).
   await env.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().doc("clubs/c2").set({ name: "Club 2" });
@@ -891,6 +908,7 @@ test("confirmMatch: only the opponent confirms, and the rating moves once", asyn
       playerB: bob.uid,
       framesA: 3,
       framesB: 1,
+      highBreak: 64,
       enteredBy: ali.uid,
       status: "awaitingConfirm",
     });
@@ -913,6 +931,9 @@ test("confirmMatch: only the opponent confirms, and the rating moves once", asyn
     assert.equal(b.rating, 1188);
     assert.equal(a.wins, 1);
     assert.equal(b.losses, 1);
+    // The best break is kept on the profile, so the app needs no match list.
+    assert.equal(a.bestBreak, 64);
+    assert.equal(b.bestBreak, 64);
     assert.equal(m.status, "confirmed");
   });
 

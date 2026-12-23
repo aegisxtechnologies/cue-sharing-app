@@ -51,8 +51,12 @@ final clubViewProvider = FutureProvider.family<ClubView, String>((
   id,
 ) async {
   final club = await ref.watch(clubProvider(id).future);
+  final friends = await ref.watch(friendsProvider.future);
+  final memberIds = await ref.watch(clubsRepositoryProvider).membersAmong(id, [
+    for (final f in friends) f.id,
+  ]);
   final people = <Person>[];
-  for (final memberId in club.memberIds) {
+  for (final memberId in memberIds) {
     final p = await ref.watch(personProvider(memberId).future);
     if (p != null) people.add(p);
   }

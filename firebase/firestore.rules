@@ -608,14 +608,22 @@ service cloud.firestore {
         allow read: if signedIn();
         // Joining is limited per day, so nobody can join every club to read
         // all "My clubs" posts.
+        // `uid` lets the app find the player's clubs in one query (below) and
+        // account deletion find them too.
         allow create: if isMe(uid)
           && keysOnly(['at', 'uid'])
-          && incoming().get('uid', uid) == uid
+          && incoming().uid == uid
           && exists(/databases/$(database)/documents/clubs/$(id))
           && paced('join', id);
         allow update: if false;
         allow delete: if isMe(uid);
       }
+    }
+
+    // The clubs a player joined, across all clubs, in one query. The query
+    // must ask for the player's own uid.
+    match /{path=**}/members/{uid} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
     match /clubSuggestions/{id} {

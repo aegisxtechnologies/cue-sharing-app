@@ -149,6 +149,11 @@ final postsProvider = FutureProvider<List<Post>>(
   (ref) => ref.watch(feedRepositoryProvider).posts(),
 );
 
+/// The comments on one post, read when the post is opened.
+final commentsProvider = FutureProvider.family<List<Comment>, String>(
+  (ref, postId) => ref.watch(feedRepositoryProvider).comments(postId),
+);
+
 final clubsProvider = FutureProvider<List<Club>>(
   (ref) => ref.watch(clubsRepositoryProvider).clubs(),
 );
@@ -177,22 +182,26 @@ final challengeAudienceProvider = FutureProvider<ChallengeAudience>(
 // Derived reads.
 // -----------------------------------------------------------------------------
 
-/// Totals from confirmed matches only.
+/// Totals from confirmed matches only. Read again whenever the match list is.
 final statsProvider = FutureProvider<PlayerStats>((ref) async {
-  return PlayerStats.from(await ref.watch(matchesProvider.future));
+  await ref.watch(matchesProvider.future);
+  return ref.watch(playRepositoryProvider).stats();
 });
 
 /// Head-to-head against one friend, from confirmed matches only.
+///
+/// When the latest results are the player's whole history, they answer it
+/// for free. Only a player with a long history asks the database, one
+/// opponent at a time.
 final headToHeadProvider = FutureProvider.family<HeadToHead, String>((
   ref,
   opponentId,
 ) async {
-  final games = (await ref.watch(matchesProvider.future))
-      .where((m) => m.isConfirmed && m.opponentId == opponentId);
-  return HeadToHead(
-    games.where((m) => m.won).length,
-    games.where((m) => !m.won).length,
-  );
+  final recent = await ref.watch(matchesProvider.future);
+  if (recent.length < kRecentMatches) {
+    return HeadToHead.from(recent, opponentId);
+  }
+  return ref.watch(playRepositoryProvider).headToHead(opponentId);
 });
 
 /// Number of unread notifications, for the bell dot.
@@ -306,6 +315,7 @@ List<ProviderOrFamily> get _allData => [
   challengesProvider,
   matchesProvider,
   postsProvider,
+  commentsProvider,
   clubsProvider,
   followedProsProvider,
   notificationsProvider,
@@ -314,16 +324,23 @@ List<ProviderOrFamily> get _allData => [
   isModeratorProvider,
 ];
 
-/// What another player can change for you while the app is open: a friend
-/// request, a challenge, a result to confirm, a notification. Small queries,
-/// so they can be checked every so often. The feed is left out here: it reads
-/// many documents, so it refreshes when you move between screens instead.
-List<ProviderOrFamily> get _changedByOthers => [
+/// What to read again when a notification of each kind arrives (another
+/// player sent a challenge, entered or settled a result, sent a friend
+/// request). Only what that kind can change, so a Shabash does not re-read
+/// the match history.
+List<ProviderOrFamily> _changedBy(NotificationKind kind) => [
   notificationsProvider,
-  incomingRequestsProvider,
-  friendsProvider,
-  challengesProvider,
-  matchesProvider,
+  ...switch (kind) {
+    NotificationKind.challenge => [challengesProvider],
+    // A confirmed result moves the rating on the profile.
+    NotificationKind.result => [
+      challengesProvider,
+      matchesProvider,
+      meProvider,
+    ],
+    NotificationKind.friendRequest => [incomingRequestsProvider],
+    NotificationKind.shabash || NotificationKind.club => const [],
+  },
 ];
 
 /// Re-reads everything after a change. Riverpod only fetches again what a
@@ -344,8 +361,9 @@ extension WidgetDataRefresh on WidgetRef {
     }
   }
 
-  void refreshChangedByOthers() {
-    for (final p in _changedByOthers) {
+  /// After a notification of [kind] arrives.
+  void refreshAfter(NotificationKind kind) {
+    for (final p in _changedBy(kind)) {
       invalidate(p);
     }
   }

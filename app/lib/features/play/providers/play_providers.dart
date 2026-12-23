@@ -54,7 +54,7 @@ final playDashboardProvider = FutureProvider<PlayDashboard>((ref) async {
 
   return PlayDashboard(
     me: me,
-    stats: PlayerStats.from(matches),
+    stats: await ref.watch(statsProvider.future),
     incoming: challenges.where((c) => c.isIncomingPending).toList(),
     upcoming: challenges
         .where((c) => c.status == ChallengeStatus.accepted)

@@ -88,6 +88,10 @@ class MockProfileRepository implements ProfileRepository {
   Future<List<AppNotification>> notifications() async =>
       List.unmodifiable(_db.notifications);
 
+  /// Nobody else changes the sample data.
+  @override
+  Stream<NotificationKind> newNotifications() => const Stream.empty();
+
   @override
   Future<void> markNotificationRead(String id) async {
     _db.notifications = [
@@ -205,6 +209,13 @@ class MockPlayRepository implements PlayRepository {
   Future<List<MatchRecord>> matches() async => List.unmodifiable(_db.matches);
 
   @override
+  Future<PlayerStats> stats() async => PlayerStats.from(_db.matches);
+
+  @override
+  Future<HeadToHead> headToHead(String opponentId) async =>
+      HeadToHead.from(_db.matches, opponentId);
+
+  @override
   Future<Challenge> createChallenge(ChallengeDraft draft) async {
     final c = Challenge(
       id: _db.nextId(),
@@ -302,6 +313,10 @@ class MockFeedRepository implements FeedRepository {
   Future<List<Post>> posts() async => List.unmodifiable(_db.posts);
 
   @override
+  Future<List<Comment>> comments(String postId) async =>
+      List.unmodifiable(_byId(postId).comments);
+
+  @override
   Future<void> toggleLike(String postId) async {
     final p = _byId(postId);
     _replace(p.copyWith(liked: !p.liked, likes: p.likes + (p.liked ? -1 : 1)));
@@ -383,6 +398,12 @@ class MockClubsRepository implements ClubsRepository {
 
   @override
   Future<List<Club>> clubs() async => List.unmodifiable(_db.clubs);
+
+  /// The sample clubs list their members, friends or not, as the prototype
+  /// shows them.
+  @override
+  Future<List<String>> membersAmong(String clubId, List<String> ids) async =>
+      _db.clubs.where((c) => c.id == clubId).firstOrNull?.memberIds ?? const [];
 
   @override
   Future<void> toggleJoin(String clubId) async {

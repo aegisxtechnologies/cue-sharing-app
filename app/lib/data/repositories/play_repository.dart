@@ -1,6 +1,10 @@
 import '../models/challenge.dart';
 import '../models/match_record.dart';
 
+/// [PlayRepository.matches] gives at most this many of the player's latest
+/// results (as either player). Totals come from [PlayRepository.stats].
+const int kRecentMatches = 50;
+
 /// Challenges and results.
 ///
 /// Rule: a result counts only after the other player confirms it, and the
@@ -9,7 +13,14 @@ import '../models/match_record.dart';
 abstract interface class PlayRepository {
   Future<List<Challenge>> challenges();
 
+  /// The player's latest results, newest first. See [kRecentMatches].
   Future<List<MatchRecord>> matches();
+
+  /// Played, won and best break over all confirmed results.
+  Future<PlayerStats> stats();
+
+  /// All confirmed results against one opponent.
+  Future<HeadToHead> headToHead(String opponentId);
 
   Future<Challenge> createChallenge(ChallengeDraft draft);
 

@@ -10,14 +10,25 @@ class FirebaseClubsRepository implements ClubsRepository {
 
   final FirebaseServices _fb;
 
+  /// Firestore allows at most 30 values in a `whereIn`.
+  static const _whereInLimit = 30;
+
   @override
   Future<List<Club>> clubs() async {
-    final snap = await _fb.db.collection('clubs').get();
-    final me = _fb.uid;
+    // The clubs, and the ones the player joined (one query over every club's
+    // member list). Member numbers are counts: one read per club, however
+    // many members it has.
+    final results = await Future.wait([
+      _fb.db.collection('clubs').get(),
+      _fb.db.collectionGroup('members').where('uid', isEqualTo: _fb.uid).get(),
+    ]);
+    final joinedIds = {
+      for (final m in results[1].docs) ?m.reference.parent.parent?.id,
+    };
     final clubs = await Future.wait(
-      snap.docs.map((doc) async {
-        final members = await doc.reference.collection('members').get();
-        final ids = members.docs.map((m) => m.id).toList();
+      results[0].docs.map((doc) async {
+        final count = await doc.reference.collection('members').count().get();
+        final joined = joinedIds.contains(doc.id);
         final d = doc.data();
         return Club(
           id: doc.id,
@@ -27,14 +38,35 @@ class FirebaseClubsRepository implements ClubsRepository {
           tables: (d['tables'] as num?)?.toInt() ?? 0,
           hours: (d['hours'] as String?) ?? '',
           about: (d['about'] as String?) ?? '',
-          members: ids.where((id) => id != me).length,
-          joined: ids.contains(me),
-          memberIds: [for (final id in ids) _fb.toAppId(id)],
+          members: (count.count ?? 0) - (joined ? 1 : 0),
+          joined: joined,
         );
       }),
     );
     clubs.sort((a, b) => a.name.compareTo(b.name));
     return clubs;
+  }
+
+  @override
+  Future<List<String>> membersAmong(String clubId, List<String> ids) async {
+    final members = _fb.db
+        .collection('clubs')
+        .doc(clubId)
+        .collection('members');
+    final uids = [for (final id in ids) _fb.toUid(id)];
+    final snaps = await Future.wait([
+      for (var i = 0; i < uids.length; i += _whereInLimit)
+        members
+            .where(
+              FieldPath.documentId,
+              whereIn: uids.skip(i).take(_whereInLimit).toList(),
+            )
+            .get(),
+    ]);
+    return [
+      for (final snap in snaps)
+        for (final m in snap.docs) _fb.toAppId(m.id),
+    ];
   }
 
   @override

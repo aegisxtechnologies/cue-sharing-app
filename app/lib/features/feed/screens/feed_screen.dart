@@ -39,6 +39,10 @@ class FeedScreen extends ConsumerWidget {
       builder: (data) {
         final (list, me) = data;
         return ScreenScaffold(
+          // New posts by friends show when the player pulls down, comes back
+          // to the app or posts something. The feed is not read again on
+          // every screen change: it costs a few reads per post.
+          onRefresh: () => ref.refresh(postsProvider.future),
           header: const CueTabHeader(
             title: 'Feed',
             subtitle: 'Friends and clubs',

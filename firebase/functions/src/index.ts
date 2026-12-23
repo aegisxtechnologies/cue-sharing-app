@@ -135,13 +135,22 @@ export const confirmMatch = onCall(callable, async (request) => {
     const deltaA = capped ? 0 : eloDelta(ratingA, ratingB, aWon);
     const deltaB = capped ? 0 : eloDelta(ratingB, ratingA, !aWon);
 
+    // Totals live on the profile, so the app shows played, won and best
+    // break without reading every match. The match's high break counts for
+    // both players, as the app has always shown it.
+    const highBreak: number = typeof m.highBreak === "number" ? m.highBreak : 0;
+    const best = (u: FirebaseFirestore.DocumentData | undefined) =>
+      Math.max(typeof u?.bestBreak === "number" ? u.bestBreak : 0, highBreak);
+
     tx.update(aRef, {
       rating: ratingA + deltaA,
       [aWon ? "wins" : "losses"]: FieldValue.increment(1),
+      bestBreak: best(a.data()),
     });
     tx.update(bRef, {
       rating: ratingB + deltaB,
       [aWon ? "losses" : "wins"]: FieldValue.increment(1),
+      bestBreak: best(b.data()),
     });
     tx.update(matchRef, {
       status: "confirmed",

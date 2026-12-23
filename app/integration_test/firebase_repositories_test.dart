@@ -22,13 +22,16 @@ import 'package:cueup/data/firebase/firebase_play_repository.dart';
 import 'package:cueup/data/firebase/firebase_profile_repository.dart';
 import 'package:cueup/data/firebase/firebase_pros_repository.dart';
 import 'package:cueup/data/firebase/firebase_services.dart';
+import 'package:cueup/data/models/app_notification.dart';
 import 'package:cueup/data/models/challenge.dart';
 import 'package:cueup/data/models/match_record.dart';
 import 'package:cueup/data/models/person.dart';
 import 'package:cueup/data/models/post.dart';
 import 'package:cueup/data/repositories/app_exception.dart';
 import 'package:cueup/data/repositories/feed_repository.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -272,10 +275,37 @@ void main() {
   test(
     'challenge, accept, result waits, opponent confirms, rating moves',
     () async {
+      // Bob has the app open on another phone: a second Firebase app signed
+      // in as Bob, listening for new notifications the way the app does.
+      final bobPhone = await Firebase.initializeApp(
+        name: 'bob$run',
+        options: Firebase.app().options,
+      );
+      final bobAuth = FirebaseAuth.instanceFor(app: bobPhone);
+      await bobAuth.useAuthEmulator(kEmulatorHost, 9099);
+      final bobDb = FirebaseFirestore.instanceFor(app: bobPhone)
+        ..useFirestoreEmulator(kEmulatorHost, 8080);
+      await bobAuth.signInWithEmailAndPassword(
+        email: '$phoneB$run@example.test',
+        password: 'password123',
+      );
+      final bobHears = FirebaseProfileRepository(
+        FirebaseServices(auth: bobAuth, db: bobDb),
+      ).newNotifications();
+      final heard = bobHears.first;
+      // What was already there is not news. Give the listener time to see it.
+      await Future<void>.delayed(const Duration(seconds: 3));
+
       // Ali is signed in.
       final created = await play.createChallenge(
         ChallengeDraft(opponentId: uidB, clubId: 'c$run'),
       );
+      expect(
+        await heard.timeout(const Duration(seconds: 20)),
+        NotificationKind.challenge,
+      );
+      await bobAuth.signOut();
+      await bobPhone.delete();
       challengeId = created.id;
       expect(created.direction, ChallengeDirection.outgoing);
 
@@ -318,6 +348,12 @@ void main() {
       expect(confirmed.status, MatchStatus.confirmed);
       expect(confirmed.delta, -12);
       expect((await profile.me()).rating, 588);
+      // Totals come from the profile (kept by confirmMatch).
+      final bobStats = await play.stats();
+      expect(bobStats.played, 1);
+      expect(bobStats.won, 0);
+      expect(bobStats.bestBreak, 40);
+      expect((await play.headToHead(uidA)).lost, 1);
 
       await signIn(phoneA);
       final mine = (await play.matches()).single;
@@ -325,6 +361,11 @@ void main() {
       expect(mine.won, isTrue);
       expect(mine.delta, 12);
       expect((await profile.me()).rating, 612);
+      final aliStats = await play.stats();
+      expect(aliStats.won, 1);
+      expect(aliStats.bestBreak, 40);
+      final h2h = await play.headToHead(uidB);
+      expect((h2h.won, h2h.lost), (1, 0));
 
       await _eventually(
         () async => (await profile.notifications()).any(
@@ -430,7 +471,8 @@ void main() {
     final liked = posts.firstWhere((p) => p.id == post.id);
     expect(liked.liked, isTrue);
     expect(liked.likes, 1);
-    expect(liked.comments.single.text, 'Name a time.');
+    expect(liked.commentCount, 1);
+    expect((await feed.comments(post.id)).single.text, 'Name a time.');
 
     await signIn(phoneB);
     posts = await feed.posts();
@@ -452,7 +494,10 @@ void main() {
     await clubs.toggleJoin(before.id);
     final after = (await clubs.clubs()).firstWhere((c) => c.id == before.id);
     expect(after.joined, isTrue);
-    expect(after.memberIds, contains(Person.meId));
+    expect(after.members, before.members);
+    expect(await clubs.membersAmong(before.id, [Person.meId, 'nobody']), [
+      Person.meId,
+    ]);
     await clubs.suggest(name: 'New club', area: 'DHA', city: 'Karachi');
 
     final list = await pros.pros();

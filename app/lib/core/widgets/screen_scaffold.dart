@@ -186,8 +186,12 @@ class ScreenScaffold extends StatelessWidget {
     this.footerBar,
     this.padding = const EdgeInsets.fromLTRB(16, 12, 16, 24),
     this.gap = 12,
+    this.onRefresh,
     super.key,
   });
+
+  /// Pull down to read the screen's data again, when set.
+  final Future<void> Function()? onRefresh;
 
   /// Detail-screen title. Shows a back button. Ignored if [header] is set.
   final String? title;
@@ -232,10 +236,22 @@ class ScreenScaffold extends StatelessWidget {
                 child: head,
               ),
             Expanded(
-              child: ListView(
-                padding: padding,
-                children: spaced(children, gap: gap),
-              ),
+              child: onRefresh == null
+                  ? ListView(
+                      padding: padding,
+                      children: spaced(children, gap: gap),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: onRefresh!,
+                      color: AppColors.green,
+                      backgroundColor: AppColors.surface2,
+                      child: ListView(
+                        // Pulls even when the list is shorter than the screen.
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: padding,
+                        children: spaced(children, gap: gap),
+                      ),
+                    ),
             ),
             if (footerBar != null)
               CueFooterBar(child: footerBar!)

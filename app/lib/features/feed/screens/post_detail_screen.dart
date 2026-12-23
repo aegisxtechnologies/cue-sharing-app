@@ -44,6 +44,7 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final post = ref.watch(postProvider(widget.postId));
+    final comments = ref.watch(commentsProvider(widget.postId));
 
     return AsyncScaffold<Post>(
       title: 'Post',
@@ -72,13 +73,20 @@ class _PostDetailScreenState extends ConsumerState<PostDetailScreen> {
         children: [
           PostCard(post: post, full: true),
           const SectionHeader('Comments'),
-          if (post.comments.isEmpty)
-            const Text(
-              'No comments yet. Say something.',
-              style: AppText.caption,
-            )
-          else
-            for (final c in post.comments) _CommentRow(comment: c),
+          // Keeps the comments on screen while they are read again.
+          ...switch (comments.value) {
+            final list? when list.isEmpty => [
+              const Text(
+                'No comments yet. Say something.',
+                style: AppText.caption,
+              ),
+            ],
+            final list? => [for (final c in list) _CommentRow(comment: c)],
+            null when comments.hasError => [
+              const Text('Comments didn’t load.', style: AppText.caption),
+            ],
+            null => [const Center(child: CircularProgressIndicator())],
+          },
         ],
       ),
     );

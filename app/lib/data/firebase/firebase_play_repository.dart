@@ -75,8 +75,8 @@ class FirebasePlayRepository implements PlayRepository {
     return docs.map(_challenge).toList();
   }
 
-  MatchRecord _match(QueryDocumentSnapshot<Json> doc) {
-    final d = doc.data();
+  MatchRecord _match(DocumentSnapshot<Json> doc) {
+    final d = doc.data() ?? const <String, dynamic>{};
     final iAmA = d['playerA'] == _fb.uid;
     final other = (iAmA ? d['playerB'] : d['playerA']) as String;
     final framesA = (d['framesA'] as num?)?.toInt() ?? 0;
@@ -104,27 +104,66 @@ class FirebasePlayRepository implements PlayRepository {
     );
   }
 
+  /// The latest [kRecentMatches] results, newest first. A player with a long
+  /// history is not read in full every time the Play tab loads.
   @override
   Future<List<MatchRecord>> matches() async {
     final me = _fb.uid;
-    final asA = await _matches.where('playerA', isEqualTo: me).get();
-    final asB = await _matches.where('playerB', isEqualTo: me).get();
-    final docs = [...asA.docs, ...asB.docs]
+    Future<QuerySnapshot<Json>> latest(String side) => _matches
+        .where(side, isEqualTo: me)
+        .orderBy('playedAt', descending: true)
+        .limit(kRecentMatches)
+        .get();
+    final both = await Future.wait([latest('playerA'), latest('playerB')]);
+    final docs = [...both[0].docs, ...both[1].docs]
       ..sort((a, b) {
         final x = asDate(a.data()['playedAt']);
         final y = asDate(b.data()['playedAt']);
         if (x == null || y == null) return 0;
         return y.compareTo(x);
       });
-    return docs.map(_match).toList();
+    return docs.take(kRecentMatches).map(_match).toList();
+  }
+
+  /// Wins and losses are counted on the profile by `confirmMatch`, with the
+  /// best break, so totals cost one read.
+  @override
+  Future<PlayerStats> stats() async {
+    final d = (await _fb.meDoc.get()).data() ?? const <String, dynamic>{};
+    final won = (d['wins'] as num?)?.toInt() ?? 0;
+    final lost = (d['losses'] as num?)?.toInt() ?? 0;
+    return PlayerStats(
+      played: won + lost,
+      won: won,
+      bestBreak: (d['bestBreak'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  Future<HeadToHead> headToHead(String opponentId) async {
+    final me = _fb.uid;
+    final other = _fb.toUid(opponentId);
+    final both = await Future.wait([
+      _matches
+          .where('playerA', isEqualTo: me)
+          .where('playerB', isEqualTo: other)
+          .where('status', isEqualTo: 'confirmed')
+          .get(),
+      _matches
+          .where('playerA', isEqualTo: other)
+          .where('playerB', isEqualTo: me)
+          .where('status', isEqualTo: 'confirmed')
+          .get(),
+    ]);
+    return HeadToHead.from([
+      for (final snap in both) ...snap.docs.map(_match),
+    ], opponentId);
   }
 
   Future<MatchRecord> _matchById(String id) async {
-    final all = await matches();
-    return all.firstWhere(
-      (m) => m.id == id,
-      orElse: () => throw StateError('No match $id.'),
-    );
+    final doc = await _matches.doc(id).get();
+    if (!doc.exists) throw StateError('No match $id.');
+    return _match(doc);
   }
 
   @override

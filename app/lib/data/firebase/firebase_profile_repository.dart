@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart' show User;
 import 'package:firebase_storage/firebase_storage.dart';
 
 import '../models/app_notification.dart';
@@ -122,18 +124,17 @@ class FirebaseProfileRepository implements ProfileRepository {
     return me();
   }
 
+  /// Notifications shown in the list. Older ones are kept but not read.
+  static const _recentNotifications = 50;
+
   @override
   Future<List<AppNotification>> notifications() async {
-    final snap = await _notifications.get();
-    final docs = snap.docs.toList()
-      ..sort((a, b) {
-        final x = asDate(a.data()['createdAt']);
-        final y = asDate(b.data()['createdAt']);
-        if (x == null || y == null) return 0;
-        return y.compareTo(x);
-      });
+    final snap = await _notifications
+        .orderBy('createdAt', descending: true)
+        .limit(_recentNotifications)
+        .get();
     return [
-      for (final doc in docs)
+      for (final doc in snap.docs)
         AppNotification(
           id: doc.id,
           kind: _enumByName(
@@ -153,6 +154,59 @@ class FirebaseProfileRepository implements ProfileRepository {
           unread: doc.data()['read'] != true,
         ),
     ];
+  }
+
+  /// Listens to the newest notification only: one read when the listener
+  /// starts and one per new notification. Follows sign-in and sign-out.
+  @override
+  Stream<NotificationKind> newNotifications() {
+    late final StreamController<NotificationKind> out;
+    StreamSubscription<User?>? users;
+    StreamSubscription<QuerySnapshot<Json>>? newest;
+
+    void follow(User? user) {
+      newest?.cancel();
+      newest = null;
+      if (user == null) return;
+      String? last;
+      var started = false;
+      newest = _fb
+          .user(user.uid)
+          .collection('notifications')
+          .orderBy('createdAt', descending: true)
+          .limit(1)
+          .snapshots()
+          .listen(
+            (snap) {
+              // The first answer from the server is what was already there.
+              if (snap.metadata.isFromCache) return;
+              final top = snap.docs.firstOrNull;
+              if (started && top != null && top.id != last) {
+                out.add(
+                  _enumByName(
+                    NotificationKind.values,
+                    top.data()['kind'],
+                    NotificationKind.club,
+                  ),
+                );
+              }
+              started = true;
+              last = top?.id;
+            },
+            // Signing out ends the listener with an error. The next sign-in
+            // starts a new one.
+            onError: (Object _) {},
+          );
+    }
+
+    out = StreamController<NotificationKind>(
+      onListen: () => users = _fb.auth.authStateChanges().listen(follow),
+      onCancel: () async {
+        await newest?.cancel();
+        await users?.cancel();
+      },
+    );
+    return out.stream;
   }
 
   @override

@@ -89,6 +89,15 @@ Only you can do these steps (they need your Google account):
 - Spam limits: every challenge, friend request, post, comment, report, club join and club suggestion has a cooldown and a daily maximum (see `dailyMax` in `firestore.rules`).
 - Rating farming: only the first 3 confirmed results between the same two players in 24 hours move their ratings (`confirmMatch`). Someone with many fake accounts can still farm; that needs identity checks.
 
+## Reads and cost
+
+Firestore bills per document read, so the app reads as little as it can:
+
+- The feed shows the 20 newest posts. Each post costs about 3 reads (Shabash count, your Shabash, comment count). Comments are read only when a post is opened. The feed reads again when you pull it down or come back to the app after 30 seconds or more, not on every screen change.
+- Live updates come from one listener on your newest notification (one read per new notification). Open challenges are checked every 60 seconds, because an accepted challenge has no notification.
+- Clubs show member counts (one read per club), not member lists. A club screen checks only which of your friends are members.
+- Match history shows your latest 50 results. Played, won and best break live on your profile (kept by `confirmMatch`). Notifications show the latest 50.
+
 ## Moderators
 
 A moderator reviews reports, disputed results and club suggestions in the app

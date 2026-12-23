@@ -3,7 +3,12 @@ import '../models/post.dart';
 enum PostAudience { friends, clubs }
 
 abstract interface class FeedRepository {
+  /// The most recent posts the player can see. Each post carries its comment
+  /// count; the comments themselves come from [comments].
   Future<List<Post>> posts();
+
+  /// The comments on one post, oldest first.
+  Future<List<Comment>> comments(String postId);
 
   Future<void> toggleLike(String postId);
 

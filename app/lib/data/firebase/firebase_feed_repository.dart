@@ -11,7 +11,12 @@ class FirebaseFeedRepository implements FeedRepository {
 
   final FirebaseServices _fb;
 
-  static const _recent = 60;
+  /// Posts shown in the feed. Each costs a few reads (the Shabash count,
+  /// whether the player gave Shabash, the comment count), so keep it modest.
+  static const _recent = 20;
+
+  /// Comments shown on one post.
+  static const _maxComments = 200;
 
   /// Firestore allows at most 30 values in a `whereIn`. Stay well under it.
   static const _whereInLimit = 10;
@@ -36,38 +41,31 @@ class FirebaseFeedRepository implements FeedRepository {
     };
   }
 
-  /// Clubs the player belongs to, found through each club's member list.
+  /// Clubs the player belongs to: one query over every club's member list,
+  /// so it costs one read per club joined, not one per club.
   Future<List<String>> _myClubIds() async {
-    final clubs = await _fb.db.collection('clubs').get();
-    final mine = await Future.wait(
-      clubs.docs.map((c) async {
-        final member = await c.reference
-            .collection('members')
-            .doc(_fb.uid)
-            .get();
-        return member.exists ? c.id : null;
-      }),
-    );
-    return [for (final id in mine) ?id];
+    final mine = await _fb.db
+        .collectionGroup('members')
+        .where('uid', isEqualTo: _fb.uid)
+        .get();
+    return [
+      for (final m in mine.docs)
+        if (m.reference.parent.parent case final club?) club.id,
+    ];
   }
 
   Future<Post> _post(QueryDocumentSnapshot<Json> doc) async {
     final d = doc.data();
     final shabash = doc.reference.collection('shabash');
+    // Counts are aggregate queries: one read each, however many there are.
     final results = await Future.wait([
       shabash.count().get(),
       shabash.doc(_fb.uid).get(),
-      doc.reference.collection('comments').get(),
+      doc.reference.collection('comments').count().get(),
     ]);
     final likes = (results[0] as AggregateQuerySnapshot).count ?? 0;
     final liked = (results[1] as DocumentSnapshot).exists;
-    final comments = (results[2] as QuerySnapshot<Json>).docs.toList()
-      ..sort((a, b) {
-        final x = asDate(a.data()['createdAt']);
-        final y = asDate(b.data()['createdAt']);
-        if (x == null || y == null) return 0;
-        return x.compareTo(y);
-      });
+    final commentTotal = (results[2] as AggregateQuerySnapshot).count ?? 0;
 
     final opponent = d['opponentId'] as String?;
     return Post(
@@ -88,14 +86,25 @@ class FirebaseFeedRepository implements FeedRepository {
       highBreak: (d['highBreak'] as num?)?.toInt() ?? 0,
       likes: likes,
       liked: liked,
-      comments: [
-        for (final c in comments)
-          Comment(
-            byId: _fb.toAppId((c.data()['byId'] as String?) ?? ''),
-            text: (c.data()['text'] as String?) ?? '',
-          ),
-      ],
+      commentTotal: commentTotal,
     );
+  }
+
+  @override
+  Future<List<Comment>> comments(String postId) async {
+    final snap = await _posts
+        .doc(postId)
+        .collection('comments')
+        .orderBy('createdAt')
+        .limit(_maxComments)
+        .get();
+    return [
+      for (final c in snap.docs)
+        Comment(
+          byId: _fb.toAppId((c.data()['byId'] as String?) ?? ''),
+          text: (c.data()['text'] as String?) ?? '',
+        ),
+    ];
   }
 
   @override
@@ -113,31 +122,34 @@ class FirebaseFeedRepository implements FeedRepository {
       Person.cueUpId,
       ...friends.where((f) => !blocked.contains(f)),
     ];
-    final found = <QueryDocumentSnapshot<Json>>[];
-    for (var i = 0; i < authors.length; i += _whereInLimit) {
-      final chunk = authors.skip(i).take(_whereInLimit).toList();
-      final snap = await _posts
-          .where('authorId', whereIn: chunk)
-          .orderBy('createdAt', descending: true)
-          .limit(_recent)
-          .get();
-      found.addAll(snap.docs);
-    }
+    List<List<String>> chunks(List<String> ids) => [
+      for (var i = 0; i < ids.length; i += _whereInLimit)
+        ids.skip(i).take(_whereInLimit).toList(),
+    ];
     // Posts made for "My clubs" by players who are not friends. The query
     // names the audience and the clubs so the rules can prove it is allowed.
     final myClubs = await _myClubIds();
-    for (var i = 0; i < myClubs.length; i += _whereInLimit) {
-      final chunk = myClubs.skip(i).take(_whereInLimit).toList();
-      final snap = await _posts
-          .where('audience', isEqualTo: PostAudience.clubs.name)
-          .where('clubId', whereIn: chunk)
-          .orderBy('createdAt', descending: true)
-          .limit(_recent)
-          .get();
-      found.addAll(
-        snap.docs.where((d) => !blocked.contains(d.data()['authorId'])),
-      );
-    }
+    // The queries run side by side.
+    final snaps = await Future.wait([
+      for (final chunk in chunks(authors))
+        _posts
+            .where('authorId', whereIn: chunk)
+            .orderBy('createdAt', descending: true)
+            .limit(_recent)
+            .get(),
+      for (final chunk in chunks(myClubs))
+        _posts
+            .where('audience', isEqualTo: PostAudience.clubs.name)
+            .where('clubId', whereIn: chunk)
+            .orderBy('createdAt', descending: true)
+            .limit(_recent)
+            .get(),
+    ]);
+    final found = [
+      for (final snap in snaps)
+        for (final d in snap.docs)
+          if (!blocked.contains(d.data()['authorId'])) d,
+    ];
     found.sort((a, b) {
       final x = asDate(a.data()['createdAt']);
       final y = asDate(b.data()['createdAt']);

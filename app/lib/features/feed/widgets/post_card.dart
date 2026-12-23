@@ -159,7 +159,7 @@ class _Actions extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final comments = post.comments.length;
+    final comments = post.commentCount;
     return Container(
       padding: const EdgeInsets.only(top: 4),
       decoration: const BoxDecoration(

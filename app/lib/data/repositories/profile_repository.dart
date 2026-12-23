@@ -22,7 +22,13 @@ abstract interface class ProfileRepository {
   /// the profile. The profile must exist already.
   Future<void> setPhoto(Uint8List bytes);
 
+  /// The most recent notifications, newest first.
   Future<List<AppNotification>> notifications();
+
+  /// The kind of each notification that arrives while the app is open. Every
+  /// challenge, result and friend request from another player comes with a
+  /// notification, so the app reads those again only when one arrives.
+  Stream<NotificationKind> newNotifications();
 
   Future<void> markNotificationRead(String id);
 
