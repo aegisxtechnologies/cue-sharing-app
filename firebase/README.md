@@ -89,6 +89,22 @@ Only you can do these steps (they need your Google account):
 - Spam limits: every challenge, friend request, post, comment, report, club join and club suggestion has a cooldown and a daily maximum (see `dailyMax` in `firestore.rules`).
 - Rating farming: only the first 3 confirmed results between the same two players in 24 hours move their ratings (`confirmMatch`). Someone with many fake accounts can still farm; that needs identity checks.
 
+## Moderators
+
+A moderator reviews reports, disputed results and club suggestions in the app
+(Settings > Moderation), removes reported posts and adds clubs. To make someone
+a moderator, add a document in the Firebase console at `admins/<their uid>`
+(any field, for example `note: "owner"`). Find the uid under Authentication >
+Users. Nobody can make themselves a moderator from the app, and moderators
+still cannot change ratings or results.
+
+## Crash reports
+
+Release builds on the real project send crashes to Crashlytics (Firebase
+console > Crashlytics). Debug builds, the sample data and the emulators send
+nothing. To check the setup, build a release with
+`--dart-define=CRASHLYTICS_TEST=true`: it sends one test report on launch.
+
 ## Release signing
 
 `app/android/key.properties` and `app/android/upload-keystore.jks` hold the Play upload key. Neither is in git. Back both up somewhere safe (a password manager or an encrypted drive). Without them you cannot publish updates until Google resets your upload key. Their SHA-1 and SHA-256 are registered in Firebase. When Play App Signing is on, also add the Play signing key's fingerprints (Play Console, App integrity).

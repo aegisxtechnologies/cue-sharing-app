@@ -27,6 +27,13 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // Moderators. A moderator is a document at admins/{uid}, added by hand in
+    // the Firebase console: nobody can make themselves one from the app.
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -310,6 +317,12 @@ service cloud.firestore {
       }
     }
 
+    // The app checks whether the signed-in player is a moderator.
+    match /admins/{uid} {
+      allow get: if isMe(uid);
+      allow list, write: if false;
+    }
+
     // A username document. It names the player who owns it.
     match /handles/{handle} {
       // Checking whether one is free is a single lookup, not a list.
@@ -424,10 +437,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Disputed results, kept by the disputeMatch function for staff. Nobody
-    // reads or writes them from the app.
+    // Disputed results, kept by the disputeMatch function. Only moderators
+    // read them, and remove one once it is handled.
     match /disputes/{id} {
-      allow read, write: if false;
+      allow read, delete: if isAdmin();
+      allow create, update: if false;
     }
 
     // A result belongs to one accepted challenge and uses the challenge's id,
@@ -505,6 +519,8 @@ service cloud.firestore {
 
     match /posts/{id} {
       allow read: if signedIn() && canSeePost(resource.data);
+      // A moderator opens a reported post to review it.
+      allow get: if isAdmin();
       allow create: if signedIn()
         && keysOnly(['authorId', 'kind', 'text', 'breakValue', 'audience',
                      'clubId', 'groupId', 'createdAt', 'opponentId',
@@ -517,14 +533,16 @@ service cloud.firestore {
         && resource.data.authorId == request.auth.uid
         && changesOnly(['text'])
         && text(incoming().text, 0, 2000);
-      allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+      allow delete: if signedIn()
+        && (resource.data.authorId == request.auth.uid || isAdmin());
 
       function post() {
         return get(/databases/$(database)/documents/posts/$(id)).data;
       }
 
       match /comments/{commentId} {
-        allow read: if signedIn() && canSeePost(post());
+        // Moderators read the comments on a post they review or remove.
+        allow read: if signedIn() && (isAdmin() || canSeePost(post()));
         allow create: if signedIn()
           && keysOnly(['byId', 'text', 'createdAt'])
           && incoming().byId == request.auth.uid
@@ -533,10 +551,12 @@ service cloud.firestore {
           && canSeePost(post())
           && paced('comment', commentId);
         allow update: if false;
-        // The commenter, or the author of the post, can remove a comment.
+        // The commenter, the author of the post or a moderator can remove a
+        // comment.
         allow delete: if signedIn()
           && (resource.data.byId == request.auth.uid
-              || post().authorId == request.auth.uid);
+              || post().authorId == request.auth.uid
+              || isAdmin());
       }
 
       match /shabash/{uid} {
@@ -550,8 +570,15 @@ service cloud.firestore {
       }
     }
 
-    // Reports are write-only for players. Staff read them in the console.
+    // Reports are write-only for players. Moderators read them and mark them
+    // resolved.
     match /reports/{id} {
+      allow read: if isAdmin();
+      allow update: if isAdmin()
+        && changesOnly(['status', 'resolvedBy', 'resolvedAt'])
+        && incoming().status == 'resolved'
+        && incoming().resolvedBy == request.auth.uid
+        && stampedNow('resolvedAt');
       allow create: if signedIn()
         && keysOnly(['reporterId', 'targetId', 'reason', 'createdAt'])
         && incoming().reporterId == request.auth.uid
@@ -559,13 +586,22 @@ service cloud.firestore {
         && incoming().reason in ['spam', 'abuse', 'fakeScore', 'betting', 'other']
         && stampedNowIfSet('createdAt')
         && paced('report', id);
-      allow read, update, delete: if false;
+      allow delete: if false;
     }
 
     // Clubs and pros --------------------------------------------------------
     match /clubs/{id} {
       allow read: if signedIn();
-      allow write: if false; // curated by staff for now
+      // Clubs are added and edited by moderators only.
+      allow create, update: if isAdmin()
+        && keysOnly(['name', 'area', 'city', 'tables', 'hours', 'about'])
+        && text(incoming().name, 1, 80)
+        && text(incoming().area, 0, 80)
+        && text(incoming().city, 0, 40)
+        && whole(incoming().tables, 0, 200)
+        && text(incoming().hours, 0, 80)
+        && text(incoming().about, 0, 500);
+      allow delete: if isAdmin();
 
       // A player joins or leaves a real club, for themselves only.
       match /members/{uid} {
@@ -592,7 +628,10 @@ service cloud.firestore {
         && text(incoming().ownerPhone, 0, 20)
         && stampedNowIfSet('createdAt')
         && paced('suggestion', id);
-      allow read, update, delete: if false;
+      // Moderators review suggestions (they include the owner's phone number,
+      // which only moderators see).
+      allow read, delete: if isAdmin();
+      allow update: if false;
     }
 
     // From news reports. Not an official PBSA ranking.

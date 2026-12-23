@@ -9,6 +9,7 @@ import 'firebase/firebase_feed_repository.dart';
 import 'firebase/firebase_friends_repository.dart';
 import 'firebase/firebase_play_repository.dart';
 import 'firebase/firebase_profile_repository.dart';
+import 'firebase/firebase_moderation_repository.dart';
 import 'firebase/firebase_pros_repository.dart';
 import 'firebase/firebase_push_repository.dart';
 import 'firebase/firebase_services.dart';
@@ -27,6 +28,7 @@ import 'repositories/feed_repository.dart';
 import 'repositories/friends_repository.dart';
 import 'repositories/play_repository.dart';
 import 'repositories/profile_repository.dart';
+import 'repositories/moderation_repository.dart';
 import 'repositories/pros_repository.dart';
 import 'repositories/push_repository.dart';
 
@@ -48,6 +50,17 @@ final authRepositoryProvider = Provider<AuthRepository>(
   (ref) => kUseFirebase
       ? FirebaseAuthRepository(ref.watch(firebaseServicesProvider))
       : MockAuthRepository(ref.watch(mockDatabaseProvider)),
+);
+
+final moderationRepositoryProvider = Provider<ModerationRepository>(
+  (ref) => kUseFirebase
+      ? FirebaseModerationRepository(ref.watch(firebaseServicesProvider))
+      : const NoModerationRepository(),
+);
+
+/// True when the signed-in player is a moderator (Settings shows Moderation).
+final isModeratorProvider = FutureProvider<bool>(
+  (ref) => ref.watch(moderationRepositoryProvider).isModerator(),
 );
 
 final pushRepositoryProvider = Provider<PushRepository>(
@@ -298,6 +311,7 @@ List<ProviderOrFamily> get _allData => [
   notificationsProvider,
   notificationPrefsProvider,
   challengeAudienceProvider,
+  isModeratorProvider,
 ];
 
 /// What another player can change for you while the app is open: a friend

@@ -17,6 +17,7 @@ import 'package:cueup/data/firebase/firebase_bootstrap.dart';
 import 'package:cueup/data/firebase/firebase_clubs_repository.dart';
 import 'package:cueup/data/firebase/firebase_feed_repository.dart';
 import 'package:cueup/data/firebase/firebase_friends_repository.dart';
+import 'package:cueup/data/firebase/firebase_moderation_repository.dart';
 import 'package:cueup/data/firebase/firebase_play_repository.dart';
 import 'package:cueup/data/firebase/firebase_profile_repository.dart';
 import 'package:cueup/data/firebase/firebase_pros_repository.dart';
@@ -110,6 +111,7 @@ void main() {
   late FirebaseFeedRepository feed;
   late FirebaseClubsRepository clubs;
   late FirebaseProsRepository pros;
+  late FirebaseModerationRepository moderation;
 
   final run = (DateTime.now().microsecondsSinceEpoch % 1000000)
       .toString()
@@ -155,6 +157,7 @@ void main() {
     feed = FirebaseFeedRepository(fb);
     clubs = FirebaseClubsRepository(fb);
     pros = FirebaseProsRepository(fb);
+    moderation = FirebaseModerationRepository(fb);
 
     await _seed('clubs/c$run', {
       'name': 'Test Club',
@@ -541,6 +544,47 @@ void main() {
     expect(await friends.friends(), isEmpty);
     await friends.unblock(uidB);
     expect(await friends.blocked(), isEmpty);
+  });
+
+  test('a moderator reviews a report and a club suggestion', () async {
+    // Bob posts something and it gets reported.
+    await signIn(phoneB);
+    expect(await moderation.isModerator(), isFalse);
+    await _cool(uidB, 'post');
+    await feed.createPost(kind: PostKind.text, text: 'Bets tonight $run');
+    final bad = (await feed.posts()).firstWhere(
+      (p) => p.text == 'Bets tonight $run',
+    );
+    await _cool(uidB, 'report');
+    await feed.report(targetId: bad.id, reason: 'Betting or gambling');
+
+    // Ali is made a moderator in the console (here: seeded).
+    await _seed('admins/$uidA', {'note': 'test moderator'});
+    await signIn(phoneA);
+    expect(await moderation.isModerator(), isTrue);
+    final report = (await moderation.openReports()).firstWhere(
+      (r) => r.targetId == bad.id,
+    );
+    expect(report.reason, 'Betting or gambling');
+    expect(report.targetIsPost, isTrue);
+    expect(report.targetText, contains('Bets tonight'));
+    await moderation.removePost(report.targetId);
+    await moderation.resolveReport(report.id);
+    expect(
+      (await moderation.openReports()).any((r) => r.id == report.id),
+      isFalse,
+    );
+
+    // The club suggested in 'clubs and pros' becomes a club.
+    final s = (await moderation.clubSuggestions()).firstWhere(
+      (x) => x.name == 'New club',
+    );
+    await moderation.approveSuggestion(s);
+    expect((await clubs.clubs()).any((c) => c.name == 'New club'), isTrue);
+    expect(
+      (await moderation.clubSuggestions()).any((x) => x.id == s.id),
+      isFalse,
+    );
   });
 
   test('a profile photo uploads and shows on the profile', () async {

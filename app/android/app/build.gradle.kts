@@ -23,6 +23,8 @@ val emulatorRun = flutterDartDefines.any { it.startsWith("FIREBASE_EMULATOR_HOST
 
 if (file("google-services.json").exists() && !emulatorRun) {
     apply(plugin = "com.google.gms.google-services")
+    // Crash reports (Crashlytics) need the same config file.
+    apply(plugin = "com.google.firebase.crashlytics")
 }
 
 // The upload key for Google Play. key.properties and the keystore are not in

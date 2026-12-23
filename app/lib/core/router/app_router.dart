@@ -26,6 +26,7 @@ import '../../features/play/screens/new_challenge2_screen.dart';
 import '../../features/play/screens/play_screen.dart';
 import '../../features/play/screens/result_confirmed_screen.dart';
 import '../../features/play/screens/result_pending_screen.dart';
+import '../../features/admin/screens/moderation_screen.dart';
 import '../../features/profile/screens/blocked_screen.dart';
 import '../../features/profile/screens/edit_profile_screen.dart';
 import '../../features/profile/screens/help_screen.dart';
@@ -283,6 +284,10 @@ GoRouter buildRouter({String initialLocation = Routes.splash}) {
       GoRoute(
         path: Routes.help,
         builder: (context, state) => const HelpScreen(),
+      ),
+      GoRoute(
+        path: Routes.moderation,
+        builder: (context, state) => const ModerationScreen(),
       ),
 
       // States

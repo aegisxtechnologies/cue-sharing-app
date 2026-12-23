@@ -70,6 +70,7 @@ abstract final class Routes {
   static const privacy = '/settings/privacy';
   static const blocked = '/settings/blocked';
   static const help = '/settings/help';
+  static const moderation = '/settings/moderation';
 
   // States, kept as routes so they can be opened and tested on their own
   static const noConnection = '/states/no-connection';

@@ -712,6 +712,64 @@ test("a profile photo must be the player's own upload", async () => {
   await assertFails(own.doc("users/pic/private/settings").set({ fcmTokens: "not-a-list" }));
 });
 
+test("moderators review reports, disputes and suggestions; players cannot", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc("admins/mod1").set({ note: "added in the console" });
+    await db.doc("reports/mr1").set({ reporterId: "rep", targetId: "mpost", reason: "betting" });
+    await db.doc("disputes/md1").set({ disputedBy: "x", matchId: "m", match: {} });
+    await db.doc("clubSuggestions/ms1").set({ suggestedBy: "rep", name: "Club", ownerPhone: "0300" });
+    await db.doc("posts/mpost").set({ authorId: "bad", kind: "text", text: "bet with me" });
+    await db.doc("posts/mpost/comments/mc1").set({ byId: "bad", text: "x" });
+  });
+  const mod = env.authenticatedContext("mod1").firestore();
+  const rep = env.authenticatedContext("rep").firestore();
+
+  // Nobody makes themselves a moderator.
+  await assertFails(rep.doc("admins/rep").set({}));
+  await assertFails(rep.doc("admins/mod1").get());
+  await assertSucceeds(mod.doc("admins/mod1").get());
+
+  // Players cannot read any of it, not even their own report.
+  for (const path of ["reports/mr1", "disputes/md1", "clubSuggestions/ms1"]) {
+    await assertFails(rep.doc(path).get());
+    await assertSucceeds(mod.doc(path).get());
+  }
+  await assertFails(rep.collection("reports").get());
+  await assertSucceeds(mod.collection("reports").get());
+
+  // A moderator resolves a report (only the resolution fields, stamped by them).
+  await assertFails(mod.doc("reports/mr1").update({ reason: "spam" }));
+  await assertFails(mod.doc("reports/mr1").update({ status: "resolved", resolvedBy: "someone", resolvedAt: now() }));
+  await assertFails(rep.doc("reports/mr1").update({ status: "resolved", resolvedBy: "rep", resolvedAt: now() }));
+  await assertSucceeds(mod.doc("reports/mr1").update({ status: "resolved", resolvedBy: "mod1", resolvedAt: now() }));
+  await assertFails(mod.doc("reports/mr1").delete());
+
+  // A moderator opens and removes the reported post and its comments.
+  await assertSucceeds(mod.doc("posts/mpost").get());
+  await assertSucceeds(mod.collection("posts/mpost/comments").get());
+  await assertFails(rep.collection("posts/mpost/comments").get());
+  await assertFails(rep.doc("posts/mpost").delete());
+  await assertSucceeds(mod.doc("posts/mpost/comments/mc1").delete());
+  await assertSucceeds(mod.doc("posts/mpost").delete());
+  // But cannot list everyone's posts, or touch ratings.
+  await assertFails(mod.collection("posts").get());
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc("users/rated").set(profile({ name: "Rated", nameLower: "rated", handle: "rated" }));
+  });
+  await assertFails(mod.doc("users/rated").update({ rating: 2400 }));
+
+  // Clubs: moderators add them, players cannot.
+  const club = { name: "New Club", area: "DHA", city: "Karachi", tables: 6, hours: "2 PM to 2 AM", about: "" };
+  await assertFails(rep.doc("clubs/newc").set(club));
+  await assertFails(mod.doc("clubs/newc").set({ ...club, owner: "me" }));
+  await assertSucceeds(mod.doc("clubs/newc").set(club));
+  // Suggestions and disputes are removed once handled.
+  await assertFails(rep.doc("clubSuggestions/ms1").delete());
+  await assertSucceeds(mod.doc("clubSuggestions/ms1").delete());
+  await assertSucceeds(mod.doc("disputes/md1").delete());
+});
+
 test("a username in use cannot be let go of", async () => {
   const own = env.authenticatedContext("owner1").firestore();
   await createProfile(own, "owner1", { name: "Owner", nameLower: "owner", handle: "owner_one" });
