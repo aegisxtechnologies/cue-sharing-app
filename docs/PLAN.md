@@ -2,6 +2,8 @@
 
 *Product plan, Hinglish mein. App ka naam abhi sirf placeholder hai ("CueUp"), baad mein badal sakte hain.*
 
+> **Update (Dec 2026):** Phase 1 ban chuka hai. Login ab **Google sign-in** se hai (phone OTP band). Launch se pehle ka kaam, paisa kamane ke tareeqe aur kin mulkon mein app ja sakti hai: `docs/LAUNCH.md`.
+
 ---
 
 ## 1. Idea ek line mein
@@ -146,6 +148,8 @@ Admin ke liye ek chhota **web admin panel** (clubs verify karna, Pros ka data up
 ---
 
 ## 11. Paisa kaise kamayein (baad mein)
+
+*Tafseel: `docs/LAUNCH.md`.*
 
 - Clubs ke liye premium listing / tournament tools
 - Sponsored tournaments (brands, cue/chalk companies)

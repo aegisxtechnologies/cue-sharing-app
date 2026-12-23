@@ -40,7 +40,7 @@ cue-sharing-app/
         mock/               in-memory implementations with the prototype's sample data
         firebase/           Firebase implementations (added in the last phase)
       features/
-        start/  feed/  play/  friends/  clubs/  pros/  profile/  states/
+        start/  feed/  play/  friends/  clubs/  pros/  profile/  states/  admin/
           (each has screens/, widgets/, providers/)
     test/  integration_test/
     assets/fonts/           Inter (bundled, not downloaded at run time)

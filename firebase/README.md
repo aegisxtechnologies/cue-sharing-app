@@ -1,13 +1,16 @@
 # CueUp backend (Firebase)
 
-Cloud Firestore, Authentication (Google sign-in), Cloud Functions (TypeScript), Hosting (the privacy policy, terms and account deletion pages in `hosting/`).
+Cloud Firestore, Authentication (Google sign-in), Cloud Storage (profile photos), Cloud Messaging (push), Cloud Functions (TypeScript), Hosting (the privacy policy, terms and account deletion pages in `hosting/`).
+
+Live project: `cueup-b02a0` on the Spark plan. Deployed: Firestore rules and indexes, Hosting. Waiting for the Blaze plan: Cloud Functions and Storage (see `docs/LAUNCH.md`). Until then, results cannot be confirmed on the live project; everything works on the local emulators.
 
 | Path | What it is |
 | --- | --- |
 | `firestore.rules` | Who can read and write what. The product rules live here. |
 | `storage.rules` | Profile photos only, images up to 2 MB. |
 | `firestore.indexes.json` | Query indexes. |
-| `functions/` | `confirmMatch` and `disputeMatch` (the only code that moves a rating), `deleteAccount`, and the notification triggers. |
+| `functions/` | `confirmMatch` (the only code that moves a rating; also keeps wins, losses and best break on the profile), `disputeMatch`, `deleteAccount`, and the notification triggers that also send push. |
+| `hosting/` | Privacy policy, terms and the account deletion page. |
 | `tests/` | Tests that run against the local emulators. |
 
 ## Try it with no Firebase project (emulators)
@@ -75,12 +78,14 @@ http://127.0.0.1:4000.
 
 Only you can do these steps (they need your Google account):
 
-1. Create a Firebase project and turn on **Authentication > Phone**, **Firestore** and **Functions** (the Blaze plan is needed for Functions).
+Done for `cueup-b02a0`. For a new project, only you can do these steps (they need your Google account):
+
+1. Create a Firebase project and turn on **Authentication > Google**, **Firestore**, **Storage** and **Functions** (Storage and Functions need the Blaze plan).
 2. `firebase login`, then in `firebase/`: `firebase use <project-id>`.
 3. In `app/`: `flutterfire configure`. This creates `android/app/google-services.json` and `lib/firebase_options.dart`. Neither goes in git.
-4. Add the `com.google.gms.google-services` Gradle plugin and call `Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform)` (the FlutterFire CLI tells you how).
-5. `firebase deploy --only firestore,functions,storage`.
-6. Add clubs to `clubs/` and pros to `proPlayers/` in the console. Players cannot write them. Pros come from news reports, and the app says it is not an official PBSA ranking.
+4. Add the SHA-1 and SHA-256 of the debug and upload keys to the Android app in Firebase (Google sign-in needs them).
+5. `firebase deploy --only firestore,functions,storage,hosting`.
+6. Add clubs to `clubs/` and pros to `proPlayers/` (console, or a moderator in the app adds clubs). Players cannot write them. Pros come from news reports, and the app says it is not an official PBSA ranking.
 7. Run with `--dart-define=USE_FIREBASE=true` and no emulator host.
 
 ## Known limits (fix before launch)
@@ -117,5 +122,7 @@ nothing. To check the setup, build a release with
 ## Release signing
 
 `app/android/key.properties` and `app/android/upload-keystore.jks` hold the Play upload key. Neither is in git. Back both up somewhere safe (a password manager or an encrypted drive). Without them you cannot publish updates until Google resets your upload key. Their SHA-1 and SHA-256 are registered in Firebase. When Play App Signing is on, also add the Play signing key's fingerprints (Play Console, App integrity).
-- Push notifications (Cloud Messaging) are not wired up yet. In-app notifications are.
-- Profile photos are not wired up yet (the Storage rules are ready).
+
+## Push notifications and photos
+
+Both are built and tested on the emulators. Push needs the functions deployed (Blaze); Cloud Messaging has no emulator, so the functions skip sending there. Photos need Storage set up on the live project (Blaze), then `firebase deploy --only storage`.

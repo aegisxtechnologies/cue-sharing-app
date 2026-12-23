@@ -7,9 +7,9 @@ Ye steps aapko khud karne hain, Claude Code ye nahi kar sakta (login aur install
 | Kaam | Technology | Kyun |
 |---|---|---|
 | App (Android + iPhone) | Flutter, language Dart | Ek code dono phones ke liye, Android Studio mein chalta hai, Material 3 look aasani se milta hai |
-| Login | Firebase Authentication (phone OTP) | Pakistan mein sab ke paas number hai |
+| Login | Firebase Authentication (Google sign-in) | Har Android phone par Google account hota hai, SMS ka kharcha nahi. Phone OTP ka code rakha hai lekin band hai |
 | Database | Cloud Firestore | Matches, friends, feed. Server nahi chalana |
-| Photos | Cloud Storage | Post aur profile photos |
+| Photos | Cloud Storage | Profile photos |
 | Notifications | Firebase Cloud Messaging | "Usman ne challenge bheja" |
 | Rating ka hisaab | Cloud Functions (TypeScript) | Rating phone se nahi, server se badle, warna koi bhi apni rating badal lega |
 
@@ -22,7 +22,7 @@ Rust ya apna server abhi nahi chahiye. Wo tab sochen jab Firebase ka kharcha ya 
 3. **Flutter SDK** install karein (stable channel): https://docs.flutter.dev/install . Zip extract karke `flutter\bin` ko PATH mein daalein. Phir Android Studio mein: Settings, Plugins, "Flutter" install karein (Dart saath aata hai).
 4. Terminal mein `flutter doctor` chalayein, aur jo jo cross (X) aaye wo theek karein. Android licenses ke liye: `flutter doctor --android-licenses`. Ek emulator banayein (Android Studio, Device Manager) ya phone par USB debugging chalayein.
 5. **Firebase project** banayein: https://console.firebase.google.com , "Add project", naam CueUp.
-6. **Phone login on karein**: Authentication, Sign-in method, Phone. Dhyan rahe: Firebase ke hisab se OTP SMS bhejne ke liye **Blaze (pay as you go) plan** chahiye, jisme card lagta hai, aur har SMS ka paisa lagta hai. Test karne ke liye Firebase "test phone numbers" deta hai jin par asli SMS nahi jata. Plan ka haal firebase.google.com/pricing par dekh lein, kyunki ye badal sakta hai.
+6. **Google login on karein**: Authentication, Sign-in method, Google. (Ye `cueup-b02a0` mein ho chuka hai. Phone login band hai.)
 7. Terminal mein:
    ```
    npm install -g firebase-tools
@@ -30,7 +30,7 @@ Rust ya apna server abhi nahi chahiye. Wo tab sochen jab Firebase ka kharcha ya 
    dart pub global activate flutterfire_cli
    ```
    Phir `app` folder ke andar (Phase 6 mein, Claude Code ke kehne par): `flutterfire configure`.
-8. Android phone par asli OTP ke liye Firebase console mein app ka **SHA-1 fingerprint** daalna padta hai (project settings, Android app). Claude Code Phase 6 mein batayega kaise nikalna hai.
+8. Google login ke liye Firebase console mein app ke **SHA-1 aur SHA-256 fingerprints** daalne padte hain (project settings, Android app). Debug aur upload key ke daal diye gaye hain. Play Store par jaate waqt Play signing key ke bhi daalne honge (dekhein `docs/LAUNCH.md`).
 
 ## Kaam ka tareeka
 
@@ -39,6 +39,10 @@ Rust ya apna server abhi nahi chahiye. Wo tab sochen jab Firebase ka kharcha ya 
 3. `docs/BUILD_PROMPT.md` ka prompt (line ke neeche wala hissa) paste karein. Ek phase ek baar. Har phase ke baad dekhein, phir "continue to phase N" likhein.
 4. Android Studio mein **`app` folder** kholein (poora `cue-sharing-app` nahi). Wahi se emulator par run aur debug karein.
 5. Har phase ke baad `git commit` aur `git push`.
+
+## Ab kya haal hai (Dec 2026)
+
+Phase 1 ban chuka hai aur local emulators par test ho chuka hai. Baqi kaam (Blaze, Play Store, iPhone) `docs/LAUNCH.md` mein likha hai.
 
 ## Ye Phase 1 ke bahar hai
 
