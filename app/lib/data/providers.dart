@@ -10,6 +10,7 @@ import 'firebase/firebase_friends_repository.dart';
 import 'firebase/firebase_play_repository.dart';
 import 'firebase/firebase_profile_repository.dart';
 import 'firebase/firebase_pros_repository.dart';
+import 'firebase/firebase_push_repository.dart';
 import 'firebase/firebase_services.dart';
 import 'mock/mock_database.dart';
 import 'mock/mock_repositories.dart';
@@ -27,6 +28,7 @@ import 'repositories/friends_repository.dart';
 import 'repositories/play_repository.dart';
 import 'repositories/profile_repository.dart';
 import 'repositories/pros_repository.dart';
+import 'repositories/push_repository.dart';
 
 // -----------------------------------------------------------------------------
 // Repositories. Screens never touch Firebase directly. They read these
@@ -46,6 +48,12 @@ final authRepositoryProvider = Provider<AuthRepository>(
   (ref) => kUseFirebase
       ? FirebaseAuthRepository(ref.watch(firebaseServicesProvider))
       : MockAuthRepository(ref.watch(mockDatabaseProvider)),
+);
+
+final pushRepositoryProvider = Provider<PushRepository>(
+  (ref) => kUseFirebase
+      ? FirebasePushRepository(ref.watch(firebaseServicesProvider))
+      : const NoPushRepository(),
 );
 
 final profileRepositoryProvider = Provider<ProfileRepository>(

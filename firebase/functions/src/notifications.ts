@@ -1,4 +1,5 @@
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { getMessaging } from "firebase-admin/messaging";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 
 /**
@@ -16,6 +17,15 @@ type Target =
   | "clubDetail"
   | "play";
 
+/** The switch in Settings > Notifications that each kind follows. */
+const PREF_FOR: Record<Kind, string | null> = {
+  challenge: "challenges",
+  result: "results",
+  friendRequest: "friends",
+  shabash: "shabash",
+  club: null, // always
+};
+
 export async function notify(
   toUid: string,
   fromUid: string,
@@ -26,15 +36,61 @@ export async function notify(
 ): Promise<void> {
   const db = getFirestore();
   const actor = await db.doc(`users/${fromUid}`).get();
+  const actorName = (actor.data()?.name as string | undefined) ?? "Someone";
   await db.collection(`users/${toUid}/notifications`).add({
     kind,
-    actorName: (actor.data()?.name as string | undefined) ?? "Someone",
+    actorName,
+    // Lets deleteAccount remove the notifications this player caused.
+    actorId: fromUid,
     text,
     target,
     ...(targetId ? { targetId } : {}),
     read: false,
     createdAt: FieldValue.serverTimestamp(),
   });
+  await push(toUid, kind, `${actorName}${text}`, target, targetId);
+}
+
+/**
+ * Sends the notification to the player's phones as a push, unless they turned
+ * that kind off. Phones that no longer exist are dropped from their list. Off
+ * on the local emulators: Cloud Messaging has no emulator.
+ */
+async function push(
+  toUid: string,
+  kind: Kind,
+  body: string,
+  target: Target,
+  targetId?: string,
+): Promise<void> {
+  if (process.env.FUNCTIONS_EMULATOR === "true") return;
+  const settingsRef = getFirestore().doc(`users/${toUid}/private/settings`);
+  const settings = (await settingsRef.get()).data() ?? {};
+  const pref = PREF_FOR[kind];
+  if (pref && settings.notifications?.[pref] === false) return;
+  const tokens: string[] = Array.isArray(settings.fcmTokens) ? settings.fcmTokens : [];
+  if (tokens.length === 0) return;
+
+  try {
+    const res = await getMessaging().sendEachForMulticast({
+      tokens,
+      notification: { title: "CueUp", body },
+      data: { target, ...(targetId ? { targetId } : {}) },
+      android: { priority: "high", notification: { icon: "ic_notification" } },
+    });
+    const gone = res.responses
+      .map((r, i) => (r.success ? null : { code: r.error?.code, token: tokens[i] }))
+      .filter((x) => x !== null && (
+        x.code === "messaging/registration-token-not-registered" ||
+        x.code === "messaging/invalid-registration-token"))
+      .map((x) => x!.token);
+    if (gone.length > 0) {
+      await settingsRef.update({ fcmTokens: FieldValue.arrayRemove(...gone) });
+    }
+  } catch (e) {
+    // A push that fails must not lose the in-app notification.
+    console.warn("push failed", e);
+  }
 }
 
 export const onChallengeCreated = onDocumentCreated("challenges/{id}", async (event) => {

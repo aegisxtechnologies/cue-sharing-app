@@ -3,6 +3,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kReleaseMode;
 
 /// Run with `--dart-define=USE_FIREBASE=true` to use Firebase instead of the
@@ -70,9 +71,11 @@ Future<void> initFirebase() async {
       appId: '1:1:android:cueupdemo',
       messagingSenderId: '1',
       projectId: 'demo-cueup',
+      storageBucket: 'demo-cueup.appspot.com',
     ),
   );
   await FirebaseAuth.instance.useAuthEmulator(kEmulatorHost, 9099);
   FirebaseFirestore.instance.useFirestoreEmulator(kEmulatorHost, 8080);
   FirebaseFunctions.instance.useFunctionsEmulator(kEmulatorHost, 5001);
+  await FirebaseStorage.instance.useStorageEmulator(kEmulatorHost, 9199);
 }

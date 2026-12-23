@@ -693,6 +693,25 @@ test("display names cannot pose as the CueUp team", async () => {
   await assertSucceeds(as("adm").doc("users/adm").update({ city: "Quetta" }));
 });
 
+test("a profile photo must be the player's own upload", async () => {
+  const own = env.authenticatedContext("pic").firestore();
+  await createProfile(own, "pic", { name: "Pic", nameLower: "pic", handle: "pic_one" });
+  const url = (uid, host = "https://firebasestorage.googleapis.com") =>
+    `${host}/v0/b/cueup-b02a0.firebasestorage.app/o/avatars%2F${uid}%2Favatar.jpg?alt=media&token=abc`;
+  await assertSucceeds(own.doc("users/pic").update({ photoUrl: url("pic") }));
+  await assertSucceeds(own.doc("users/pic").update({ photoUrl: url("pic", "http://10.0.2.2:9199") }));
+  // Someone else's photo, another server, or a path trick: refused.
+  await assertFails(own.doc("users/pic").update({ photoUrl: url("someone") }));
+  await assertFails(own.doc("users/pic").update({ photoUrl: url("pic", "https://evil.example") }));
+  await assertFails(own.doc("users/pic").update({ photoUrl: url("pic%2F..%2Fsomeone") }));
+
+  // The phones for push notifications: a list, at most 10.
+  const tokens = (n) => Array.from({ length: n }, (_, i) => `token-${i}`);
+  await assertSucceeds(own.doc("users/pic/private/settings").set({ fcmTokens: tokens(10) }));
+  await assertFails(own.doc("users/pic/private/settings").set({ fcmTokens: tokens(11) }));
+  await assertFails(own.doc("users/pic/private/settings").set({ fcmTokens: "not-a-list" }));
+});
+
 test("a username in use cannot be let go of", async () => {
   const own = env.authenticatedContext("owner1").firestore();
   await createProfile(own, "owner1", { name: "Owner", nameLower: "owner", handle: "owner_one" });
@@ -842,6 +861,55 @@ test("confirmMatch: only the opponent confirms, and the rating moves once", asyn
   // Confirming again changes nothing.
   const again = await call(bob.token, "confirmMatch", { matchId: "flow" });
   assert.equal(again.status, 400);
+});
+
+test("deleteAccount removes everything the player left behind", async () => {
+  const gone = await signUp("del-gone");
+  const stay = await signUp("del-stay");
+  const g = gone.uid;
+  const s = stay.uid;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.doc(`users/${g}`).set(profile({ name: "Gone", nameLower: "gone", handle: "gone_one" }));
+    await db.doc(`users/${s}`).set(profile({ name: "Stay", nameLower: "stay", handle: "stay_one" }));
+    await db.doc("handles/gone_one").set({ uid: g });
+    await db.doc(`users/${g}/private/settings`).set({ challengeAudience: "anyone" });
+    // Stay's post, with Gone's comment and Shabash on it.
+    await db.doc("posts/delp").set({ authorId: s, kind: "text", text: "hi" });
+    await db.doc("posts/delp/comments/c1").set({ byId: g, text: "nice" });
+    await db.doc("posts/delp/comments/c2").set({ byId: s, text: "thanks" });
+    await db.doc(`posts/delp/shabash/${g}`).set({ at: new Date(), by: g });
+    await db.doc("clubs/delc").set({ name: "Club" });
+    await db.doc(`clubs/delc/members/${g}`).set({ at: new Date(), uid: g });
+    await db.doc(`clubs/delc/members/${s}`).set({ at: new Date(), uid: s });
+    await db.doc("reports/delr").set({ reporterId: g, targetId: "x", reason: "spam" });
+    await db.doc("clubSuggestions/dels").set({ suggestedBy: g, name: "X" });
+    await db.doc("disputes/deld").set({ disputedBy: g, matchId: "m", match: { enteredBy: s } });
+    await db.doc(`users/${s}/notifications/fromgone`).set({ actorId: g, text: " hi", read: false });
+    await db.doc(`users/${s}/notifications/fromother`).set({ actorId: "other", text: " hi", read: false });
+  });
+
+  const res = await call(gone.token, "deleteAccount", {});
+  assert.equal(res.status, 200);
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const exists = async (path) => (await db.doc(path).get()).exists;
+    for (const path of [
+      `users/${g}`, `users/${g}/private/settings`, "handles/gone_one",
+      "posts/delp/comments/c1", `posts/delp/shabash/${g}`, `clubs/delc/members/${g}`,
+      "reports/delr", "clubSuggestions/dels", "disputes/deld", `users/${s}/notifications/fromgone`,
+    ]) {
+      assert.equal(await exists(path), false, `${path} should be deleted`);
+    }
+    // Other players' things stay.
+    for (const path of [
+      `users/${s}`, "posts/delp", "posts/delp/comments/c2", `clubs/delc/members/${s}`,
+      `users/${s}/notifications/fromother`,
+    ]) {
+      assert.equal(await exists(path), true, `${path} should stay`);
+    }
+  });
 });
 
 test("confirmMatch: after 3 rated results in a day, the same pair stops moving ratings", async () => {

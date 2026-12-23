@@ -1,0 +1,62 @@
+# Runs every check that needs no Android device and no secrets.
+# The integration tests (app/integration_test) need an Android emulator and
+# still run by hand; see firebase/README.md.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App (analyze and unit tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - run: flutter analyze
+      - run: flutter test
+
+  backend:
+    name: Backend (functions, rules, storage)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            firebase/functions/package-lock.json
+            firebase/tests/package-lock.json
+      # The Firebase emulators need Java.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Functions build and unit tests
+        working-directory: firebase/functions
+        run: |
+          npm ci
+          npm test
+      - name: Rules, storage and function tests on the emulators
+        working-directory: firebase/tests
+        run: |
+          npm ci
+          npm run emulators

@@ -10,6 +10,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cueup/data/firebase/firebase_auth_repository.dart';
 import 'package:cueup/data/firebase/firebase_bootstrap.dart';
@@ -540,6 +541,19 @@ void main() {
     expect(await friends.friends(), isEmpty);
     await friends.unblock(uidB);
     expect(await friends.blocked(), isEmpty);
+  });
+
+  test('a profile photo uploads and shows on the profile', () async {
+    await signIn(phoneA);
+    // The smallest thing that starts like a JPEG.
+    await profile.setPhoto(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]));
+    final me = await profile.me();
+    expect(me.photoUrl, contains('avatars%2F$uidA%2Favatar.jpg'));
+    // Something that is not an image is refused before it is sent.
+    await expectLater(
+      profile.setPhoto(Uint8List.fromList([1, 2, 3, 4])),
+      throwsA(isA<AppException>()),
+    );
   });
 
   test('delete account removes the profile', () async {

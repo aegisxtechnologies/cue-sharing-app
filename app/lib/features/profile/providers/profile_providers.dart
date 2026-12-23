@@ -57,6 +57,11 @@ class ProfileActions {
     _ref.refreshAllData();
   }
 
+  Future<void> setPhoto(Uint8List bytes) async {
+    await _ref.read(profileRepositoryProvider).setPhoto(bytes);
+    _ref.refreshAllData();
+  }
+
   Future<void> markRead(String notificationId) async {
     await _ref
         .read(profileRepositoryProvider)
@@ -85,6 +90,9 @@ class ProfileActions {
   }
 
   Future<void> signOut() async {
+    // Stop this player's notifications reaching this phone first, while still
+    // signed in.
+    await _ref.read(pushRepositoryProvider).forgetThisPhone();
     await _ref.read(authRepositoryProvider).signOut();
     _clearSignInFields();
   }

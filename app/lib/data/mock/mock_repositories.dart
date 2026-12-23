@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/app_notification.dart';
 import '../models/challenge.dart';
 import '../models/club.dart';
@@ -56,6 +58,10 @@ class MockProfileRepository implements ProfileRepository {
 
   @override
   Future<Person> me() async => _db.me;
+
+  /// The sample data has no storage. The photo is not kept.
+  @override
+  Future<void> setPhoto(Uint8List bytes) async {}
 
   @override
   Future<bool> isUsernameFree(String handle) async {

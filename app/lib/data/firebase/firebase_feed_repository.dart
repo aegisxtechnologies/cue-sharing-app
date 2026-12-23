@@ -167,7 +167,8 @@ class FirebaseFeedRepository implements FeedRepository {
     if ((await ref.get()).exists) {
       await ref.delete();
     } else {
-      await ref.set({'at': FieldValue.serverTimestamp()});
+      // `by` lets account deletion find it (see deleteAccount).
+      await ref.set({'at': FieldValue.serverTimestamp(), 'by': _fb.uid});
     }
   }
 

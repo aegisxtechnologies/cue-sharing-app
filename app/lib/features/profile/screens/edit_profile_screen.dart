@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/photo_picker.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/async_scaffold.dart';
 import '../../../core/widgets/cue_button.dart';
@@ -97,7 +98,19 @@ class _EditProfileFormState extends ConsumerState<_EditProfileForm> {
       title: 'Edit profile',
       footer: [CueButton(label: 'Save changes', onPressed: _save)],
       children: [
-        EditableAvatar.person(widget.me),
+        EditableAvatar.person(
+          widget.me,
+          onChangePhoto: () async {
+            final bytes = await pickProfilePhoto();
+            if (bytes == null) return;
+            try {
+              await ref.read(profileActionsProvider).setPhoto(bytes);
+              showCueToast('Photo saved');
+            } on Object catch (e) {
+              showCueToast(e.toString());
+            }
+          },
+        ),
         LabeledField(
           label: 'Full name',
           child: CueTextField(

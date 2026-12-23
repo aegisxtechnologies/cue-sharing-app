@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/routes.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/photo_picker.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/cue_button.dart';
 import '../../../core/widgets/cue_chips.dart';
@@ -74,7 +75,16 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       ],
       children: [
         const StepProgress(step: 1, total: 4),
-        EditableAvatar(initials: _initials(reg.name)),
+        EditableAvatar(
+          initials: _initials(reg.name),
+          photoBytes: reg.photoBytes,
+          onChangePhoto: () async {
+            final bytes = await pickProfilePhoto();
+            if (bytes != null) {
+              notifier.update((r) => r.copyWith(photoBytes: bytes));
+            }
+          },
+        ),
         LabeledField(
           label: 'Full name',
           child: CueTextField(

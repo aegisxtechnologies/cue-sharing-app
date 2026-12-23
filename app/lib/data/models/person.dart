@@ -58,6 +58,7 @@ class Person {
     required this.rating,
     required this.color,
     this.relation = Relation.none,
+    this.photoUrl,
   });
 
   static const String meId = 'me';
@@ -72,6 +73,9 @@ class Person {
   /// Avatar ring colour.
   final Color color;
   final Relation relation;
+
+  /// The profile photo, or null to show initials.
+  final String? photoUrl;
 
   bool get isMe => id == meId;
   bool get isFriend => relation == Relation.friend;
@@ -91,6 +95,7 @@ class Person {
     String? city,
     int? rating,
     Relation? relation,
+    String? photoUrl,
   }) {
     return Person(
       id: id,
@@ -100,6 +105,7 @@ class Person {
       rating: rating ?? this.rating,
       color: color,
       relation: relation ?? this.relation,
+      photoUrl: photoUrl ?? this.photoUrl,
     );
   }
 }

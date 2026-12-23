@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { eloDelta } from "./elo";
 import { notify } from "./notifications";
@@ -30,9 +31,13 @@ export {
 } from "./notifications";
 
 /**
- * Removes the signed-in player's profile, posts, comments, matches,
- * challenges, friendships and the sign-in itself. Players cannot delete their
- * own user document (see firestore.rules), so this runs here.
+ * Removes everything the player left in CueUp, as the privacy policy says:
+ * profile, settings and notifications, posts (with their comments and
+ * Shabash), comments and Shabash on other players' posts, club memberships,
+ * challenges, matches, friendships, reports, club suggestions, disputes, the
+ * notifications they caused for others, their username, their profile photo
+ * and the sign-in itself. Players cannot delete their own user document (see
+ * firestore.rules), so this runs here.
  */
 export const deleteAccount = onCall(callable, async (request) => {
   const uid = request.auth?.uid;
@@ -40,6 +45,9 @@ export const deleteAccount = onCall(callable, async (request) => {
 
   const byField = async (collection: string, field: string) =>
     (await db.collection(collection).where(field, "==", uid).get()).docs;
+  // Collection groups need the indexes in firestore.indexes.json.
+  const anywhere = async (group: string, field: string) =>
+    (await db.collectionGroup(group).where(field, "==", uid).get()).docs;
 
   const docs = [
     ...(await byField("posts", "authorId")),
@@ -49,6 +57,14 @@ export const deleteAccount = onCall(callable, async (request) => {
     ...(await byField("challenges", "toId")),
     ...(await byField("friendships", "userA")),
     ...(await byField("friendships", "userB")),
+    ...(await byField("reports", "reporterId")),
+    ...(await byField("clubSuggestions", "suggestedBy")),
+    ...(await byField("disputes", "disputedBy")),
+    ...(await byField("disputes", "match.enteredBy")),
+    ...(await anywhere("comments", "byId")),
+    ...(await anywhere("shabash", "by")),
+    ...(await anywhere("members", "uid")),
+    ...(await anywhere("notifications", "actorId")),
   ];
   for (const doc of docs) {
     await db.recursiveDelete(doc.ref);
@@ -56,6 +72,12 @@ export const deleteAccount = onCall(callable, async (request) => {
   // Give the username back, so someone else can use it.
   for (const handle of (await byField("handles", "uid"))) {
     await handle.ref.delete();
+  }
+  // The profile photo. A project without Storage yet has nothing to delete.
+  try {
+    await getStorage().bucket().deleteFiles({ prefix: `avatars/${uid}/` });
+  } catch (e) {
+    console.warn("no photos deleted", e);
   }
   await db.recursiveDelete(db.doc(`users/${uid}`));
   await getAuth().deleteUser(uid);

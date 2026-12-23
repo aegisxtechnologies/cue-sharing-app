@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/app_notification.dart';
 import '../models/person.dart';
 
@@ -15,6 +17,10 @@ abstract interface class ProfileRepository {
   /// True when nobody else has this username. Checked before saving, so the
   /// player is told early instead of after the last onboarding step.
   Future<bool> isUsernameFree(String handle);
+
+  /// Saves a new profile photo (JPEG, PNG or WebP, under 2 MB) and puts it on
+  /// the profile. The profile must exist already.
+  Future<void> setPhoto(Uint8List bytes);
 
   Future<List<AppNotification>> notifications();
 

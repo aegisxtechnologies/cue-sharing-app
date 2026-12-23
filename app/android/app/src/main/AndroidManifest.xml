@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Push notifications (Android 13 and later ask the player first). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="CueUp"
         android:name="${applicationName}"
@@ -6,6 +8,10 @@
         android:allowBackup="false"
         android:fullBackupContent="false">
         <!-- No backups: the saved sign-in must not be copied off the phone. -->
+        <!-- The small icon on push notifications (brand/notification.svg). -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

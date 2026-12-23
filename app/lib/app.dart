@@ -58,6 +58,7 @@ class _LiveRefreshState extends ConsumerState<LiveRefresh>
   Timer? _timer;
   DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
   late final RouterDelegate<Object> _delegate;
+  StreamSubscription<String>? _pushes;
 
   @override
   void initState() {
@@ -66,10 +67,18 @@ class _LiveRefreshState extends ConsumerState<LiveRefresh>
     _delegate = ref.read(routerProvider).routerDelegate;
     _delegate.addListener(_onNavigate);
     _startTimer();
+    // Push notifications: a push that arrives while the app is open shows as
+    // a toast and refreshes what it is about.
+    final push = ref.read(pushRepositoryProvider)..start();
+    _pushes = push.foregroundMessages.listen((text) {
+      showCueToast(text);
+      if (mounted) ref.refreshChangedByOthers();
+    });
   }
 
   @override
   void dispose() {
+    _pushes?.cancel();
     _timer?.cancel();
     _delegate.removeListener(_onNavigate);
     WidgetsBinding.instance.removeObserver(this);

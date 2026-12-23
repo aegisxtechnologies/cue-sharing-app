@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/utils/state_holder.dart';
+import '../../../core/widgets/cue_toast.dart';
 import '../../../data/firebase/firebase_bootstrap.dart' show kUseFirebase;
 import '../../../data/models/person.dart';
 import '../../../data/providers.dart';
@@ -17,6 +18,7 @@ class Registration {
     this.handle = 'abdullah',
     this.city = 'Karachi',
     this.startingRating,
+    this.photoBytes,
   });
 
   final String name;
@@ -24,17 +26,22 @@ class Registration {
   final String city;
   final StartingRating? startingRating;
 
+  /// The photo picked during setup. It is uploaded once the profile exists.
+  final Uint8List? photoBytes;
+
   Registration copyWith({
     String? name,
     String? handle,
     String? city,
     StartingRating? startingRating,
+    Uint8List? photoBytes,
   }) {
     return Registration(
       name: name ?? this.name,
       handle: handle ?? this.handle,
       city: city ?? this.city,
       startingRating: startingRating ?? this.startingRating,
+      photoBytes: photoBytes ?? this.photoBytes,
     );
   }
 }
@@ -92,6 +99,16 @@ class StartActions {
           city: reg.city,
           startingRating: reg.startingRating,
         );
+
+    // A photo is nice to have: if it fails, the profile is still made.
+    final photo = reg.photoBytes;
+    if (photo != null) {
+      try {
+        await _ref.read(profileRepositoryProvider).setPhoto(photo);
+      } on Object catch (e) {
+        showCueToast(e.toString());
+      }
+    }
 
     final picked = _ref.read(pickedClubsProvider);
     final clubs = await _ref.read(clubsProvider.future);

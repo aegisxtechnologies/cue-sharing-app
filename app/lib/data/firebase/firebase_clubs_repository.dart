@@ -51,7 +51,11 @@ class FirebaseClubsRepository implements ClubsRepository {
       await _fb.paced(
         'join',
         ref: clubId,
-        writes: (batch) => batch.set(ref, {'at': FieldValue.serverTimestamp()}),
+        // `uid` lets account deletion find it (see deleteAccount).
+        writes: (batch) => batch.set(ref, {
+          'at': FieldValue.serverTimestamp(),
+          'uid': _fb.uid,
+        }),
       );
     }
   }

@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 
 import '../models/app_notification.dart';
 import '../models/person.dart';
@@ -22,6 +25,27 @@ class FirebaseProfileRepository implements ProfileRepository {
   Future<Person> me() async {
     final doc = await _fb.meDoc.get();
     return personFromDoc(_fb, doc);
+  }
+
+  /// Uploads to `avatars/{uid}/avatar.<ext>` (see storage.rules) and saves
+  /// the download link on the profile.
+  @override
+  Future<void> setPhoto(Uint8List bytes) async {
+    final type = imageTypeOf(bytes);
+    if (type == null) {
+      throw const AppException('Use a JPEG, PNG or WebP photo.');
+    }
+    if (bytes.length >= 2 * 1024 * 1024) {
+      throw const AppException('That photo is too big. Pick a smaller one.');
+    }
+    try {
+      final ref = _fb.storage.ref('avatars/${_fb.uid}/avatar.${type.ext}');
+      await ref.putData(bytes, SettableMetadata(contentType: type.mime));
+      final url = await ref.getDownloadURL();
+      await _fb.meDoc.update({'photoUrl': url});
+    } on FirebaseException {
+      throw const AppException('Could not save the photo. Try again.');
+    }
   }
 
   @override

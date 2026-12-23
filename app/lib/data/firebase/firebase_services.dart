@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../models/person.dart';
@@ -33,6 +34,7 @@ class FirebaseServices {
     FirebaseAuth? auth,
     FirebaseFirestore? db,
     FirebaseFunctions? functions,
+    this.storageOverride,
   }) : auth = auth ?? FirebaseAuth.instance,
        db = db ?? FirebaseFirestore.instance,
        functions = functions ?? FirebaseFunctions.instance;
@@ -40,6 +42,13 @@ class FirebaseServices {
   final FirebaseAuth auth;
   final FirebaseFirestore db;
   final FirebaseFunctions functions;
+
+  /// For tests. Null uses the default Storage instance.
+  final FirebaseStorage? storageOverride;
+
+  /// Profile photos. Created on first use, so the app still starts on a
+  /// project that has no Storage bucket yet.
+  FirebaseStorage get storage => storageOverride ?? FirebaseStorage.instance;
 
   /// The signed-in player's uid. Throws when nobody is signed in.
   String get uid {
@@ -172,7 +181,27 @@ Person personFromDoc(
     rating: (d['rating'] as num?)?.toInt() ?? 1200,
     color: ringColorFor(doc.id),
     relation: isMe ? Relation.me : relation,
+    photoUrl: d['photoUrl'] as String?,
   );
+}
+
+/// The image type of [bytes] from its first bytes, or null when it is not a
+/// JPEG, PNG or WebP (the only types storage.rules accepts).
+({String mime, String ext})? imageTypeOf(List<int> bytes) {
+  bool starts(List<int> sig, [int at = 0]) {
+    if (bytes.length < at + sig.length) return false;
+    for (var i = 0; i < sig.length; i++) {
+      if (bytes[at + i] != sig[i]) return false;
+    }
+    return true;
+  }
+
+  if (starts([0xFF, 0xD8, 0xFF])) return (mime: 'image/jpeg', ext: 'jpg');
+  if (starts([0x89, 0x50, 0x4E, 0x47])) return (mime: 'image/png', ext: 'png');
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) {
+    return (mime: 'image/webp', ext: 'webp');
+  }
+  return null;
 }
 
 /// The system account that posts announcements. It has no Firestore user.

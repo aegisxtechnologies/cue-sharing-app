@@ -191,6 +191,15 @@ service cloud.firestore {
 
     // Players -------------------------------------------------------------
 
+    // A profile photo may only be the player's own upload in Firebase Storage
+    // (avatars/{uid}/, see storage.rules), so a profile cannot load a tracking
+    // image from someone else's server or show another player's photo. The
+    // local addresses are the Storage emulator, for testing.
+    function validPhotoUrl(url, uid) {
+      return text(url, 1, 500)
+        && url.matches('(https://firebasestorage[.]googleapis[.]com|http://(10[.]0[.]2[.]2|127[.]0[.]0[.]1|localhost):9199)/v0/b/[^/]+/o/avatars%2F' + uid + '%2F[A-Za-z0-9_-]{1,40}[.](jpg|jpeg|png|webp)([?].*)?');
+    }
+
     // Profile photos may only point at Firebase Storage, so a profile cannot
     // load a tracking image from someone else's server.
     function validProfile(p) {
@@ -199,9 +208,7 @@ service cloud.firestore {
         && text(p.handle, 1, 30)
         && p.handle == p.handle.lower()
         && text(p.city, 0, 40)
-        && (!('photoUrl' in p)
-            || (text(p.photoUrl, 1, 500)
-                && p.photoUrl.matches('https://firebasestorage[.]googleapis[.]com/.*')));
+        && (!('photoUrl' in p) || validPhotoUrl(p.photoUrl, request.auth.uid));
     }
 
     match /users/{uid} {
@@ -241,7 +248,10 @@ service cloud.firestore {
         allow read: if isMe(uid);
         allow create, update: if isMe(uid)
           && docId == 'settings'
-          && keysOnly(['notifications', 'challengeAudience', 'followedPros'])
+          && keysOnly(['notifications', 'challengeAudience', 'followedPros', 'fcmTokens'])
+          // The phones that get push notifications (at most 10).
+          && (!('fcmTokens' in incoming())
+              || (incoming().fcmTokens is list && incoming().fcmTokens.size() <= 10))
           && (!('notifications' in incoming())
               || (incoming().notifications is map
                   && incoming().notifications.keys().hasOnly(
@@ -531,7 +541,10 @@ service cloud.firestore {
 
       match /shabash/{uid} {
         allow read: if signedIn() && canSeePost(post());
-        allow create: if isMe(uid) && keysOnly(['at']) && canSeePost(post());
+        allow create: if isMe(uid)
+          && keysOnly(['at', 'by'])
+          && incoming().get('by', uid) == uid
+          && canSeePost(post());
         allow update: if false;
         allow delete: if isMe(uid);
       }
@@ -560,7 +573,8 @@ service cloud.firestore {
         // Joining is limited per day, so nobody can join every club to read
         // all "My clubs" posts.
         allow create: if isMe(uid)
-          && keysOnly(['at'])
+          && keysOnly(['at', 'uid'])
+          && incoming().get('uid', uid) == uid
           && exists(/databases/$(database)/documents/clubs/$(id))
           && paced('join', id);
         allow update: if false;
